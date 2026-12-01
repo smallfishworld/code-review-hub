@@ -403,7 +403,7 @@ describe('notification sender', () => {
   it('renders the stored template for gateway notifications', async () => {
     const repoId = addRepo();
     const task = addTask(repoId, 'succeeded');
-    const dto = channels.create({
+    channels.create({
       type: 'gateway',
       name: 'gw-custom',
       apiUrl: 'http://gw.example.com/api/send-batch',
