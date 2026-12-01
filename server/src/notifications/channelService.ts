@@ -48,6 +48,10 @@ export interface ChannelInput {
   // chat
   webhookUrl?: string;
   headers?: Record<string, string>;
+  // gateway
+  apiUrl?: string;
+  titleLimit?: number;
+  bodyLimit?: number;
 }
 
 export interface ChannelDto {
@@ -76,6 +80,11 @@ interface ChannelRow {
 /** Secret bundle stored for chat channels. */
 export interface ChatSecret {
   webhookUrl: string;
+  headers: Record<string, string>;
+}
+
+/** Secret bundle stored for gateway channels (auth headers). */
+export interface GatewaySecret {
   headers: Record<string, string>;
 }
 
@@ -152,6 +161,19 @@ export class ChannelService {
         username: stored.username ?? '',
         hasPassword: row.credential_id !== null,
         password: row.credential_id !== null ? MASK : '',
+      };
+    } else if (row.type === 'gateway') {
+      const headerNames = Array.isArray(stored.headerNames)
+        ? (stored.headerNames as string[])
+        : [];
+      const headers: Record<string, string> = {};
+      for (const name of headerNames) headers[name] = MASK;
+      config = {
+        apiUrl: String(stored.apiUrl ?? ''),
+        titleLimit: typeof stored.titleLimit === 'number' ? stored.titleLimit : undefined,
+        bodyLimit: typeof stored.bodyLimit === 'number' ? stored.bodyLimit : undefined,
+        headers,
+        hasCredential: row.credential_id !== null,
       };
     } else {
       const headerNames = Array.isArray(stored.headerNames)
@@ -235,6 +257,34 @@ export class ChannelService {
       // legacy/plain storage: the credential is the URL itself
       return { webhookUrl: raw, headers: {} };
     }
+  }
+
+  /** Full (unmasked) gateway config + auth headers, for the sender. */
+  gatewayConfig(
+    id: number
+  ): { apiUrl: string; headers: Record<string, string>; titleLimit?: number; bodyLimit?: number } {
+    const row = this.row(id);
+    if (!row) throw new ChannelError('通知渠道不存在', 404);
+    if (row.type !== 'gateway') throw new ChannelError('该渠道不是网关推送渠道', 400);
+    const stored = this.parseConfig(row);
+    let headers: Record<string, string> = {};
+    if (row.credential_id) {
+      const raw = this.credentials.reveal(row.credential_id);
+      if (raw) {
+        try {
+          const parsed = JSON.parse(raw) as Partial<GatewaySecret>;
+          if (parsed.headers && typeof parsed.headers === 'object') headers = parsed.headers;
+        } catch {
+          // legacy/plain storage: ignore unparsable bundles
+        }
+      }
+    }
+    return {
+      apiUrl: String(stored.apiUrl ?? ''),
+      headers,
+      titleLimit: typeof stored.titleLimit === 'number' ? stored.titleLimit : undefined,
+      bodyLimit: typeof stored.bodyLimit === 'number' ? stored.bodyLimit : undefined,
+    };
   }
 
   enabledChannels(): ChannelDto[] {
@@ -354,8 +404,8 @@ export class ChannelService {
   // --- validation / storage ------------------------------------------------
 
   private validateType(type: unknown): ChannelType {
-    if (type !== 'email' && type !== 'chat') {
-      throw new ChannelError('渠道类型必须是 email 或 chat');
+    if (type !== 'email' && type !== 'chat' && type !== 'gateway') {
+      throw new ChannelError('渠道类型必须是 email、chat 或 gateway');
     }
     return type;
   }
@@ -373,9 +423,9 @@ export class ChannelService {
     input: ChannelInput,
     existing: ChannelRow | null
   ): { configJson: Record<string, unknown>; credentialId: number | null } {
-    return type === 'email'
-      ? this.buildEmailStorage(name, input, existing)
-      : this.buildChatStorage(name, input, existing);
+    if (type === 'email') return this.buildEmailStorage(name, input, existing);
+    if (type === 'gateway') return this.buildGatewayStorage(name, input, existing);
+    return this.buildChatStorage(name, input, existing);
   }
 
   private buildEmailStorage(
@@ -494,6 +544,81 @@ export class ChannelService {
         headerNames: Object.keys(secret.headers),
         // keep the legacy display field in sync for older clients
         webhookUrl: prev.webhookUrl ?? '',
+      },
+      credentialId,
+    };
+  }
+
+  private buildGatewayStorage(
+    name: string,
+    input: ChannelInput,
+    existing: ChannelRow | null
+  ): { configJson: Record<string, unknown>; credentialId: number | null } {
+    const prev = existing ? this.parseConfig(existing) : {};
+    const apiUrl =
+      input.apiUrl !== undefined ? String(input.apiUrl).trim() : String(prev.apiUrl ?? '');
+    if (!apiUrl) throw new ChannelError('推送接口地址不能为空');
+    if (!isHttpUrl(apiUrl)) throw new ChannelError('推送接口地址必须是合法的 http(s) URL');
+
+    // Optional message length caps. Unset = no cap: over-limit messages are
+    // then the gateway's problem, reported back through the batch contract.
+    const parseLimit = (
+      value: unknown,
+      fallback: unknown,
+      label: string
+    ): number | undefined => {
+      const raw = value !== undefined ? value : fallback;
+      if (raw === undefined || raw === null || raw === '') return undefined;
+      const n = Number(raw);
+      if (!Number.isInteger(n) || n < 1 || n > 10000) {
+        throw new ChannelError(`${label}必须是 1-10000 的整数（留空则不限制）`);
+      }
+      return n;
+    };
+    const titleLimit = parseLimit(input.titleLimit, prev.titleLimit, '标题长度上限');
+    const bodyLimit = parseLimit(input.bodyLimit, prev.bodyLimit, '正文长度上限');
+
+    // Auth headers may carry secrets (gateway keys, tokens) → encrypted
+    // credential bundle, chat-style. Echoing the mask back means "keep".
+    // The credential kind reuses 'chat': the credential table's CHECK
+    // predates the gateway type and 'chat' is the closest existing bucket.
+    let secret: GatewaySecret | null = null;
+    if (existing?.credential_id) {
+      try {
+        secret = this.gatewayConfig(existing.id);
+      } catch {
+        secret = null;
+      }
+    }
+    if (!secret) secret = { headers: {} };
+    if (input.headers !== undefined) {
+      if (typeof input.headers !== 'object' || Array.isArray(input.headers)) {
+        throw new ChannelError('自定义 header 必须是键值对象');
+      }
+      const headers: Record<string, string> = {};
+      for (const [k, v] of Object.entries(input.headers)) {
+        if (typeof v !== 'string') throw new ChannelError(`header ${k} 的值必须是字符串`);
+        if (v === MASK) {
+          const kept = secret.headers[k];
+          if (kept !== undefined) headers[k] = kept;
+          continue;
+        }
+        if (v.trim() !== '') headers[k] = v;
+      }
+      secret = { headers };
+    }
+
+    const payload = JSON.stringify({ headers: secret.headers });
+    let credentialId = existing?.credential_id ?? null;
+    if (credentialId) this.credentials.update(credentialId, payload);
+    else credentialId = this.credentials.store(`channel:${name}`, 'chat', payload);
+
+    return {
+      configJson: {
+        apiUrl,
+        titleLimit,
+        bodyLimit,
+        headerNames: Object.keys(secret.headers),
       },
       credentialId,
     };

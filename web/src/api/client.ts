@@ -221,7 +221,7 @@ export interface Provider {
 
 export interface Channel {
   id: number;
-  type: 'email' | 'chat';
+  type: 'email' | 'chat' | 'gateway';
   name: string;
   enabled: boolean;
   template: string | null;

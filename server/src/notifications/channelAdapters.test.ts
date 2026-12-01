@@ -10,6 +10,7 @@ import { SecretStore } from '../crypto/secrets.js';
 import { CredentialService } from '../crypto/credentialService.js';
 import { buildNotificationRoutes } from './notificationRoutes.js';
 import { buildChatPayload, renderTemplate, DEFAULT_TEMPLATE, TemplateError } from './chatChannel.js';
+import { buildGatewayMessage, DEFAULT_GATEWAY_TEMPLATE, parseReceivers } from './gatewayChannel.js';
 import { renderEmail } from './render.js';
 import type { NotificationContext } from './types.js';
 import type Database from 'better-sqlite3';
@@ -223,6 +224,172 @@ describe('test-send endpoints', () => {
         type: 'chat',
         name: 'bot',
         webhookUrl: `http://127.0.0.1:${(server.address() as { port: number }).port}/hook`,
+      });
+      const id = (created.json() as { id: number }).id;
+      const res = await post(`/api/notifications/channels/${id}/test`);
+      expect(res.statusCode).toBe(502);
+      const body = res.json() as { message: string };
+      expect(body.message).toContain('500');
+      expect(body.message).toContain('boom');
+    } finally {
+      server.close();
+    }
+  });
+});
+
+describe('gateway channel', () => {
+  it('splits, lowercases and deduplicates the recipient field', () => {
+    expect(parseReceivers('zhangsan')).toEqual(['zhangsan']);
+    expect(parseReceivers('Ops-Admin, sec_admin; 张三 lisi ')).toEqual([
+      'ops-admin',
+      'sec_admin',
+      '张三',
+      'lisi',
+    ]);
+    expect(parseReceivers('zhangsan, ZHANGSAN, , ;')).toEqual(['zhangsan']);
+    expect(parseReceivers('')).toEqual([]);
+  });
+
+  it('builds title/body from the template: first line title, rest body', () => {
+    const msg = buildGatewayMessage({
+      ...context,
+      report_url: 'http://crp.local/tasks/1',
+    });
+    expect(msg.title).toBe(`【代码评审】demo-repo 1234 succeeded`);
+    expect(msg.body).toBe('上库人员：zhangsan\n摘要：发现 2 条评审意见');
+    expect(msg.url).toBe('http://crp.local/tasks/1');
+
+    // Custom template: first line → title (placeholders render, unknown ones stay).
+    const custom = buildGatewayMessage(
+      { ...context, commit_date: '2026-12-01 10:00', report_url: 'http://crp.local/tasks/1' },
+      {
+        template: 'Review {{repo}}@{{node}} ({{commit_date}})\nby {{author}}: {{commit_message}}\n{{report_url}}',
+      }
+    );
+    expect(custom.title).toBe('Review demo-repo@1234 (2026-12-01 10:00)');
+    expect(custom.body).toContain('by zhangsan:');
+  });
+
+  it('applies per-channel title/body limits when configured', () => {
+    const clipped = buildGatewayMessage(context, { titleLimit: 5, bodyLimit: 10 });
+    expect(clipped.title).toBe('【代码评审');
+    expect(clipped.body).toHaveLength(10);
+
+    // No limits configured: full text passes through untouched.
+    const free = buildGatewayMessage({ ...context, summary: 'x'.repeat(600) });
+    expect(free.body!.length).toBeGreaterThan(500);
+
+    const noUrl = buildGatewayMessage({ ...context, report_url: 'svn://demo/main' });
+    expect(noUrl.url).toBeUndefined();
+
+    expect(DEFAULT_GATEWAY_TEMPLATE).toContain('{{summary}}');
+  });
+
+  it('sends a test push through the batch endpoint', async () => {
+    const received: { body: string; headers: Record<string, string | string[] | undefined> }[] = [];
+    const server = await startHttpStub(202, '{"ok":true,"queued":1,"rejected":[]}', received);
+    try {
+      const created = await post('/api/notifications/channels', {
+        type: 'gateway',
+        name: 'gw',
+        apiUrl: `http://127.0.0.1:${(server.address() as { port: number }).port}/api/send-batch`,
+        headers: { 'X-Gateway-Key': 'secret-key' },
+      });
+      const id = (created.json() as { id: number }).id;
+      const res = await post(`/api/notifications/channels/${id}/test`, {
+        context: { author: 'zhangsan' },
+      });
+      expect(res.statusCode).toBe(200);
+      expect(received).toHaveLength(1);
+      expect(received[0].headers['x-gateway-key']).toBe('secret-key');
+      const body = JSON.parse(received[0].body) as {
+        items: { receiverUid: string; title: string; url: string }[];
+      };
+      expect(body.items).toHaveLength(1);
+      expect(body.items[0].receiverUid).toBe('zhangsan');
+      expect(body.items[0].title).toContain('demo-repo');
+    } finally {
+      server.close();
+    }
+  });
+
+  it('honours a stored per-channel template on test sends', async () => {
+    const received: { body: string }[] = [];
+    const server = await startHttpStub(202, '{"ok":true,"queued":1,"rejected":[]}', received);
+    try {
+      const created = await post('/api/notifications/channels', {
+        type: 'gateway',
+        name: 'gw',
+        apiUrl: `http://127.0.0.1:${(server.address() as { port: number }).port}/batch`,
+        template: '{{repo}} {{status}}\n{{summary}}\n{{report_url}}',
+      });
+      const id = (created.json() as { id: number }).id;
+      const res = await post(`/api/notifications/channels/${id}/test`);
+      expect(res.statusCode).toBe(200);
+      const body = JSON.parse(received[0].body) as {
+        items: { title: string; body: string }[];
+      };
+      expect(body.items[0].title).toBe('demo-repo 成功');
+      expect(body.items[0].body).toContain('这是一条测试通知');
+    } finally {
+      server.close();
+    }
+  });
+
+  it('fans out a comma-separated recipient list to batch items', async () => {
+    const received: { body: string }[] = [];
+    const server = await startHttpStub(202, '{"ok":true,"queued":2,"rejected":[]}', received);
+    try {
+      const created = await post('/api/notifications/channels', {
+        type: 'gateway',
+        name: 'gw',
+        apiUrl: `http://127.0.0.1:${(server.address() as { port: number }).port}/batch`,
+      });
+      const id = (created.json() as { id: number }).id;
+      const res = await post(`/api/notifications/channels/${id}/test`, {
+        context: { author: 'ops-admin, sec-admin' },
+      });
+      expect(res.statusCode).toBe(200);
+      const body = JSON.parse(received[0].body) as { items: { receiverUid: string }[] };
+      expect(body.items.map((i) => i.receiverUid)).toEqual(['ops-admin', 'sec-admin']);
+    } finally {
+      server.close();
+    }
+  });
+
+  it('surfaces gateway rejections instead of reporting success', async () => {
+    const server = await startHttpStub(
+      202,
+      '{"ok":true,"queued":0,"rejected":[{"index":0,"message":"receiverUid 无效"}]}',
+      []
+    );
+    try {
+      const created = await post('/api/notifications/channels', {
+        type: 'gateway',
+        name: 'gw',
+        apiUrl: `http://127.0.0.1:${(server.address() as { port: number }).port}/batch`,
+      });
+      const id = (created.json() as { id: number }).id;
+      const res = await post(`/api/notifications/channels/${id}/test`, {
+        context: { author: 'bad uid!' },
+      });
+      expect(res.statusCode).toBe(502);
+      const body = res.json() as { ok: boolean; message: string };
+      expect(body.ok).toBe(false);
+      expect(body.message).toContain('拒绝 1 个收件人');
+      expect(body.message).toContain('receiverUid 无效');
+    } finally {
+      server.close();
+    }
+  });
+
+  it('returns the endpoint failure reason', async () => {
+    const server = await startHttpStub(500, 'boom', []);
+    try {
+      const created = await post('/api/notifications/channels', {
+        type: 'gateway',
+        name: 'gw',
+        apiUrl: `http://127.0.0.1:${(server.address() as { port: number }).port}/batch`,
       });
       const id = (created.json() as { id: number }).id;
       const res = await post(`/api/notifications/channels/${id}/test`);

@@ -4,7 +4,7 @@ import { join } from 'node:path';
 
 export type RepoType = 'svn' | 'git';
 
-export const SCHEMA_VERSION = 17;
+export const SCHEMA_VERSION = 20;
 
 /**
  * Ordered, append-only list of migrations. Each entry runs once, tracked in
@@ -139,7 +139,7 @@ const MIGRATIONS: { version: number; name: string; up: (db: Database.Database) =
       db.exec(`
         CREATE TABLE notification_channel (
           id INTEGER PRIMARY KEY AUTOINCREMENT,
-          type TEXT NOT NULL CHECK (type IN ('email','chat')),
+          type TEXT NOT NULL CHECK (type IN ('email','chat','gateway')),
           name TEXT NOT NULL UNIQUE,
           enabled INTEGER NOT NULL DEFAULT 0,
           config TEXT NOT NULL DEFAULT '{}',  -- JSON, non-secret parts
@@ -559,6 +559,182 @@ const MIGRATIONS: { version: number; name: string; up: (db: Database.Database) =
         SELECT id, task_id, channel_id, status, detail, created_at FROM notification_log;
         DROP TABLE notification_log;
         ALTER TABLE notification_log_new RENAME TO notification_log;
+        CREATE INDEX idx_notif_log_task ON notification_log(task_id);
+      `);
+    },
+  },
+  {
+    version: 18,
+    name: 'hiklink-channel-type',
+    up: (db) => {
+      // Allow the 'hiklink' channel type (HikLink 服务号推送网关). SQLite can
+      // only change a CHECK constraint by rebuilding the table.
+      //
+      // foreign_keys is ON (and cannot be toggled inside this transaction),
+      // so the rebuild must not drop a parent table while child rows still
+      // reference it: notification_log is parked WITHOUT its channel FK
+      // first, then restored pointing at the rebuilt table.
+      db.exec(`
+        CREATE TABLE notification_log_park (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          task_id INTEGER REFERENCES task(id),
+          channel_id INTEGER NOT NULL,
+          status TEXT NOT NULL CHECK (status IN ('sent','failed')),
+          detail TEXT,
+          created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+        );
+        INSERT INTO notification_log_park (id, task_id, channel_id, status, detail, created_at)
+          SELECT id, task_id, channel_id, status, detail, created_at FROM notification_log;
+        DROP TABLE notification_log;
+
+        CREATE TABLE notification_channel_new (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          type TEXT NOT NULL CHECK (type IN ('email','chat','hiklink')),
+          name TEXT NOT NULL UNIQUE,
+          enabled INTEGER NOT NULL DEFAULT 0,
+          config TEXT NOT NULL DEFAULT '{}',
+          credential_id INTEGER REFERENCES credential(id),
+          template TEXT,
+          created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+          updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+        );
+        INSERT INTO notification_channel_new
+          (id, type, name, enabled, config, credential_id, template, created_at, updated_at)
+          SELECT id, type, name, enabled, config, credential_id, template, created_at, updated_at
+          FROM notification_channel;
+        DROP TABLE notification_channel;
+        ALTER TABLE notification_channel_new RENAME TO notification_channel;
+
+        CREATE TABLE notification_log_restored (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          task_id INTEGER REFERENCES task(id),
+          channel_id INTEGER NOT NULL REFERENCES notification_channel(id),
+          status TEXT NOT NULL CHECK (status IN ('sent','failed')),
+          detail TEXT,
+          created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+        );
+        INSERT INTO notification_log_restored (id, task_id, channel_id, status, detail, created_at)
+          SELECT id, task_id, channel_id, status, detail, created_at FROM notification_log_park;
+        DROP TABLE notification_log_park;
+        ALTER TABLE notification_log_restored RENAME TO notification_log;
+        CREATE INDEX idx_notif_log_task ON notification_log(task_id);
+      `);
+    },
+  },
+  {
+    version: 19,
+    name: 'push-channel-type',
+    up: (db) => {
+      // Generic per-recipient push channel ('push'). Replaces the never
+      // shipped 'hiklink' type — rows created while it existed are renamed
+      // in the copy. Same FK-safe rebuild as v18 (park the log table first:
+      // foreign_keys is ON and cannot be toggled inside this transaction).
+      db.exec(`
+        CREATE TABLE notification_log_park (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          task_id INTEGER REFERENCES task(id),
+          channel_id INTEGER NOT NULL,
+          status TEXT NOT NULL CHECK (status IN ('sent','failed')),
+          detail TEXT,
+          created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+        );
+        INSERT INTO notification_log_park (id, task_id, channel_id, status, detail, created_at)
+          SELECT id, task_id, channel_id, status, detail, created_at FROM notification_log;
+        DROP TABLE notification_log;
+
+        CREATE TABLE notification_channel_new (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          type TEXT NOT NULL CHECK (type IN ('email','chat','gateway')),
+          name TEXT NOT NULL UNIQUE,
+          enabled INTEGER NOT NULL DEFAULT 0,
+          config TEXT NOT NULL DEFAULT '{}',
+          credential_id INTEGER REFERENCES credential(id),
+          template TEXT,
+          created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+          updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+        );
+        INSERT INTO notification_channel_new
+          (id, type, name, enabled, config, credential_id, template, created_at, updated_at)
+          SELECT id,
+            CASE
+              WHEN type = 'hiklink' OR type = 'push' THEN 'gateway'
+              ELSE type
+            END,
+            name, enabled, config, credential_id, template, created_at, updated_at
+          FROM notification_channel;
+        DROP TABLE notification_channel;
+        ALTER TABLE notification_channel_new RENAME TO notification_channel;
+
+        CREATE TABLE notification_log_restored (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          task_id INTEGER REFERENCES task(id),
+          channel_id INTEGER NOT NULL REFERENCES notification_channel(id),
+          status TEXT NOT NULL CHECK (status IN ('sent','failed')),
+          detail TEXT,
+          created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+        );
+        INSERT INTO notification_log_restored (id, task_id, channel_id, status, detail, created_at)
+          SELECT id, task_id, channel_id, status, detail, created_at FROM notification_log_park;
+        DROP TABLE notification_log_park;
+        ALTER TABLE notification_log_restored RENAME TO notification_log;
+        CREATE INDEX idx_notif_log_task ON notification_log(task_id);
+      `);
+    },
+  },
+  {
+    version: 20,
+    name: 'gateway-channel-type',
+    up: (db) => {
+      // Rename the 'push' channel type to 'gateway' (the channel adapts to
+      // arbitrary push gateway services, so the type is named after the
+      // integration style, not the delivery action). Same FK-safe rebuild
+      // as v18/v19: park the log table first (foreign_keys is ON and
+      // cannot be toggled inside this transaction).
+      db.exec(`
+        CREATE TABLE notification_log_park (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          task_id INTEGER REFERENCES task(id),
+          channel_id INTEGER NOT NULL,
+          status TEXT NOT NULL CHECK (status IN ('sent','failed')),
+          detail TEXT,
+          created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+        );
+        INSERT INTO notification_log_park (id, task_id, channel_id, status, detail, created_at)
+          SELECT id, task_id, channel_id, status, detail, created_at FROM notification_log;
+        DROP TABLE notification_log;
+
+        CREATE TABLE notification_channel_new (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          type TEXT NOT NULL CHECK (type IN ('email','chat','gateway')),
+          name TEXT NOT NULL UNIQUE,
+          enabled INTEGER NOT NULL DEFAULT 0,
+          config TEXT NOT NULL DEFAULT '{}',
+          credential_id INTEGER REFERENCES credential(id),
+          template TEXT,
+          created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+          updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+        );
+        INSERT INTO notification_channel_new
+          (id, type, name, enabled, config, credential_id, template, created_at, updated_at)
+          SELECT id,
+            CASE WHEN type = 'push' THEN 'gateway' ELSE type END,
+            name, enabled, config, credential_id, template, created_at, updated_at
+          FROM notification_channel;
+        DROP TABLE notification_channel;
+        ALTER TABLE notification_channel_new RENAME TO notification_channel;
+
+        CREATE TABLE notification_log_restored (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          task_id INTEGER REFERENCES task(id),
+          channel_id INTEGER NOT NULL REFERENCES notification_channel(id),
+          status TEXT NOT NULL CHECK (status IN ('sent','failed')),
+          detail TEXT,
+          created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+        );
+        INSERT INTO notification_log_restored (id, task_id, channel_id, status, detail, created_at)
+          SELECT id, task_id, channel_id, status, detail, created_at FROM notification_log_park;
+        DROP TABLE notification_log_park;
+        ALTER TABLE notification_log_restored RENAME TO notification_log;
         CREATE INDEX idx_notif_log_task ON notification_log(task_id);
       `);
     },

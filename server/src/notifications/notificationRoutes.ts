@@ -4,6 +4,7 @@ import type { CredentialService } from '../crypto/credentialService.js';
 import { ChannelError, ChannelService, type ChannelInput } from './channelService.js';
 import { EmailChannel, type TransportFactory } from './emailChannel.js';
 import { ChatChannel, sampleContext } from './chatChannel.js';
+import { GatewayChannel } from './gatewayChannel.js';
 import { NotificationSender, type SenderOptions } from './notificationSender.js';
 import type { ReportService } from '../tasks/reportService.js';
 
@@ -42,13 +43,15 @@ export function buildNotificationRoutes(
   service: ChannelService;
   email: EmailChannel;
   chat: ChatChannel;
+  gateway: GatewayChannel;
   sender: NotificationSender | null;
 } {
   const service = new ChannelService(db, credentials);
   const email = new EmailChannel(service, options.transportFactory);
   const chat = new ChatChannel(service, options.fetchImpl);
+  const gateway = new GatewayChannel(service, options.fetchImpl);
   const sender = options.reports
-    ? new NotificationSender(db, service, email, chat, options.reports, options.senderOptions)
+    ? new NotificationSender(db, service, email, chat, gateway, options.reports, options.senderOptions)
     : null;
 
   const register = (app: FastifyInstance) => {
@@ -134,6 +137,8 @@ export function buildNotificationRoutes(
             subject: '【代码评审平台】测试邮件',
             text: '这是一封测试邮件，收到即表示邮件通知渠道配置正确。',
           });
+        } else if (channel.type === 'gateway') {
+          await gateway.send(channelId, context);
         } else {
           await chat.send(channelId, context);
         }
@@ -181,5 +186,5 @@ export function buildNotificationRoutes(
     });
   };
 
-  return { register, service, email, chat, sender };
+  return { register, service, email, chat, gateway, sender };
 }

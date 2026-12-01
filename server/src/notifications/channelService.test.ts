@@ -8,6 +8,7 @@ import { randomBytes } from 'node:crypto';
 import { SecretStore } from '../crypto/secrets.js';
 import { CredentialService } from '../crypto/credentialService.js';
 import { buildNotificationRoutes } from './notificationRoutes.js';
+import { ChannelService } from './channelService.js';
 import { matchesTrigger, parseTrigger } from './types.js';
 import type Database from 'better-sqlite3';
 
@@ -229,6 +230,111 @@ describe('notification channel API', () => {
     expect((reread.json() as { trigger: string }).trigger).toBe('failed_only');
 
     expect((await put('/api/notifications/trigger', { trigger: 'sometimes' })).statusCode).toBe(400);
+  });
+});
+
+describe('gateway channel API', () => {
+  const key = randomBytes(10).toString('hex');
+
+  it('creates a gateway channel with encrypted headers and optional limits', async () => {
+    const res = await post('/api/notifications/channels', {
+      type: 'gateway',
+      name: 'ops-gw',
+      apiUrl: 'http://gw.example:3100/api/send-batch',
+      headers: { 'X-Gateway-Key': key },
+      titleLimit: 100,
+      bodyLimit: 500,
+      template: '{{repo}} {{status}}\n{{summary}}',
+    });
+    expect(res.statusCode).toBe(201);
+    const dto = res.json() as { id: number; template: string | null; config: Record<string, unknown> };
+    expect(dto.config.apiUrl).toBe('http://gw.example:3100/api/send-batch');
+    expect(dto.config.headers).toEqual({ 'X-Gateway-Key': '********' });
+    expect(dto.config.titleLimit).toBe(100);
+    expect(dto.config.bodyLimit).toBe(500);
+    expect(dto.template).toBe('{{repo}} {{status}}\n{{summary}}');
+    expect(dto.config.hasCredential).toBe(true);
+
+    // The key round-trips through the encrypted credential store.
+    const service = new ChannelService(db, credentials);
+    const cfg = service.gatewayConfig(dto.id);
+    expect(cfg.apiUrl).toBe('http://gw.example:3100/api/send-batch');
+    expect(cfg.headers['X-Gateway-Key']).toBe(key);
+    expect(cfg.titleLimit).toBe(100);
+    expect(cfg.bodyLimit).toBe(500);
+  });
+
+  it('stores no limits by default and validates limit values', async () => {
+    const res = await post('/api/notifications/channels', {
+      type: 'gateway',
+      name: 'ops-gw',
+      apiUrl: 'http://gw.example:3100/api/send-batch',
+    });
+    const id = (res.json() as { id: number }).id;
+    const service = new ChannelService(db, credentials);
+    const cfg = service.gatewayConfig(id);
+    expect(cfg.titleLimit).toBeUndefined();
+    expect(cfg.bodyLimit).toBeUndefined();
+
+    const bad = await post('/api/notifications/channels', {
+      type: 'gateway',
+      name: 'bad-gw',
+      apiUrl: 'http://gw.example:3100/api/send-batch',
+      titleLimit: 0,
+    });
+    expect(bad.statusCode).toBe(400);
+    const bad2 = await post('/api/notifications/channels', {
+      type: 'gateway',
+      name: 'bad-gw',
+      apiUrl: 'http://gw.example:3100/api/send-batch',
+      bodyLimit: 'abc',
+    });
+    expect(bad2.statusCode).toBe(400);
+  });
+
+  it('requires a http(s) apiUrl and keeps headers when omitted', async () => {
+    const missing = await post('/api/notifications/channels', {
+      type: 'gateway',
+      name: 'no-url',
+    });
+    expect(missing.statusCode).toBe(400);
+
+    const badUrl = await post('/api/notifications/channels', {
+      type: 'gateway',
+      name: 'bad-url',
+      apiUrl: 'ftp://gw.example',
+    });
+    expect(badUrl.statusCode).toBe(400);
+
+    const created = await post('/api/notifications/channels', {
+      type: 'gateway',
+      name: 'ops-gw',
+      apiUrl: 'http://gw.example:3100/api/send-batch',
+      headers: { 'X-Gateway-Key': key },
+    });
+    const id = (created.json() as { id: number }).id;
+
+    // Omitting / masking headers on update keeps the stored secret.
+    const service = new ChannelService(db, credentials);
+    await put(`/api/notifications/channels/${id}`, {
+      type: 'gateway',
+      name: 'ops-gw',
+      headers: { 'X-Gateway-Key': '********' },
+    });
+    expect(service.gatewayConfig(id).headers['X-Gateway-Key']).toBe(key);
+    expect(service.gatewayConfig(id).apiUrl).toBe('http://gw.example:3100/api/send-batch');
+
+    // A new value replaces it.
+    await put(`/api/notifications/channels/${id}`, {
+      type: 'gateway',
+      headers: { 'X-Gateway-Key': 'brand-new' },
+    });
+    expect(service.gatewayConfig(id).headers['X-Gateway-Key']).toBe('brand-new');
+  });
+
+  it('rejects an unknown type', async () => {
+    const badType = await post('/api/notifications/channels', { type: 'sms', name: 'sms' });
+    expect(badType.statusCode).toBe(400);
   });
 });
 

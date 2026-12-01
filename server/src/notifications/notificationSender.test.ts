@@ -10,6 +10,7 @@ import { buildNotificationRoutes } from './notificationRoutes.js';
 import { ChannelService } from './channelService.js';
 import { EmailChannel, type SmtpSettings, type MailTransport } from './emailChannel.js';
 import { ChatChannel } from './chatChannel.js';
+import { GatewayChannel } from './gatewayChannel.js';
 import { NotificationSender } from './notificationSender.js';
 import { ReportService } from '../tasks/reportService.js';
 import { TaskEventHub } from '../tasks/taskEvents.js';
@@ -73,6 +74,28 @@ function fakeChat(failures = 0): {
   return { chat: new ChatChannel(channels, fetchImpl), payloads, attempts: () => count };
 }
 
+/** Gateway channel whose fetch records batch requests and can fail N times. */
+function fakeGateway(failures = 0): {
+  gateway: GatewayChannel;
+  requests: { url: string; headers: Record<string, unknown>; items: unknown[] }[];
+  attempts: () => number;
+} {
+  const requests: { url: string; headers: Record<string, unknown>; items: unknown[] }[] = [];
+  let count = 0;
+  const fetchImpl = (async (url: string | URL, init?: { headers?: unknown; body?: unknown }) => {
+    count++;
+    if (count <= failures) throw new Error('推送接口不可达');
+    const body = JSON.parse(String(init?.body)) as { items: unknown[] };
+    requests.push({ url: String(url), headers: init?.headers as Record<string, unknown>, items: body.items });
+    return {
+      ok: true,
+      status: 202,
+      text: async () => JSON.stringify({ ok: true, queued: body.items.length, rejected: [] }),
+    } as unknown as Response;
+  }) as unknown as typeof fetch;
+  return { gateway: new GatewayChannel(channels, fetchImpl), requests, attempts: () => count };
+}
+
 function addRepo(name = 'demo-repo'): number {
   const info = db.prepare("INSERT INTO repo (type, name, url) VALUES ('svn', ?, 'file:///x')").run(name);
   return Number(info.lastInsertRowid);
@@ -123,12 +146,24 @@ function addEmailChannel(name: string, enabled = true): number {
   return dto.id;
 }
 
+function addGatewayChannel(name: string, enabled = true): number {
+  const dto = channels.create({
+    type: 'gateway',
+    name,
+    apiUrl: 'http://gw.example.com/api/send-batch',
+    headers: { 'X-Gateway-Key': `key-${name}` },
+    enabled,
+  });
+  return dto.id;
+}
+
 function sender(
   email: EmailChannel,
   chat: ChatChannel,
-  options: { attempts?: number; sleep?: (ms: number) => Promise<void> } = {}
+  options: { attempts?: number; sleep?: (ms: number) => Promise<void> } = {},
+  gateway: GatewayChannel = fakeGateway().gateway
 ): NotificationSender {
-  return new NotificationSender(db, channels, email, chat, reports, {
+  return new NotificationSender(db, channels, email, chat, gateway, reports, {
     baseUrl: 'http://crp.local',
     attempts: options.attempts,
     retryDelaysMs: [1, 1],
@@ -335,6 +370,97 @@ describe('notification sender', () => {
 
     expect(sent).toHaveLength(1);
     expect(sent[0].to).toEqual(['ops@example.com']);
+  });
+
+  it('delivers gateway notifications with the commit author as recipient', async () => {
+    const repoId = addRepo();
+    const task = addTask(repoId, 'succeeded');
+    addGatewayChannel('gw');
+
+    const { email } = fakeEmail();
+    const { chat } = fakeChat();
+    const { gateway, requests } = fakeGateway();
+    const s = sender(email, chat, { attempts: 1 }, gateway);
+    await s.notify(task);
+
+    expect(requests).toHaveLength(1);
+    expect(requests[0].url).toBe('http://gw.example.com/api/send-batch');
+    expect(requests[0].headers['X-Gateway-Key']).toBe('key-gw');
+    expect(requests[0].items).toHaveLength(1);
+    const item = requests[0].items[0] as { receiverUid: string; title: string; body: string; url: string };
+    expect(item.receiverUid).toBe('zhangsan');
+    expect(item.title).toContain('demo-repo');
+    expect(item.title).toContain(task.node);
+    expect(item.body).toContain('上库人员：zhangsan');
+    expect(item.url).toBe(`http://crp.local/tasks/${task.id}`);
+
+    const logs = s.logs({ taskId: task.id });
+    expect(logs).toHaveLength(1);
+    expect(logs[0].status).toBe('sent');
+    expect(logs[0].channelType).toBe('gateway');
+  });
+
+  it('renders the stored template for gateway notifications', async () => {
+    const repoId = addRepo();
+    const task = addTask(repoId, 'succeeded');
+    const dto = channels.create({
+      type: 'gateway',
+      name: 'gw-custom',
+      apiUrl: 'http://gw.example.com/api/send-batch',
+      template: 'Review {{repo}} {{node}}\n{{summary}}\n{{report_url}}',
+      enabled: true,
+    });
+
+    const { email } = fakeEmail();
+    const { chat } = fakeChat();
+    const { gateway, requests } = fakeGateway();
+    const s = sender(email, chat, { attempts: 1 }, gateway);
+    await s.notify(task);
+
+    const item = requests[0].items[0] as { title: string; body: string };
+    expect(item.title).toBe(`Review demo-repo ${task.node}`);
+    expect(item.body).toContain('http://crp.local/tasks/');
+  });
+
+  it('routes failure alerts to the admin list through the gateway batch', async () => {
+    const repoId = addRepo();
+    const failedTask = addTask(repoId, 'failed', '模型超时');
+    channels.setFailurePolicy({
+      adminRecipients: ['ops-admin', 'sec-admin'],
+    });
+    addGatewayChannel('gw');
+
+    const { email } = fakeEmail();
+    const { chat } = fakeChat();
+    const { gateway, requests } = fakeGateway();
+    const s = sender(email, chat, { attempts: 1 }, gateway);
+    await s.notify(failedTask);
+
+    expect(requests).toHaveLength(1);
+    expect(requests[0].items.map((i) => (i as { receiverUid: string }).receiverUid)).toEqual([
+      'ops-admin',
+      'sec-admin',
+    ]);
+    const item = requests[0].items[0] as { body: string };
+    expect(item.body).toContain('zhangsan'); // the commit author is named for admins to inspect
+    expect(item.body).toContain('模型超时');
+  });
+
+  it('logs a gateway channel as failed when the endpoint keeps failing', async () => {
+    const repoId = addRepo();
+    const task = addTask(repoId, 'succeeded');
+    addGatewayChannel('gw');
+
+    const { email } = fakeEmail();
+    const { chat } = fakeChat();
+    const { gateway } = fakeGateway(3);
+    const s = sender(email, chat, { attempts: 2 }, gateway);
+    await s.notify(task);
+
+    const logs = s.logs({ taskId: task.id });
+    expect(logs).toHaveLength(1);
+    expect(logs[0].status).toBe('failed');
+    expect(logs[0].detail).toContain('推送接口不可达');
   });
 
   it('routes registration alerts to admins and escapes HTML in sendRaw email body', async () => {

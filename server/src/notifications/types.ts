@@ -6,7 +6,7 @@
  * task context and hands it to a channel adapter (tasks 6.2 / 6.3).
  */
 
-export type ChannelType = 'email' | 'chat';
+export type ChannelType = 'email' | 'chat' | 'gateway';
 
 /** Global trigger rule — applies uniformly to all channels. */
 export type NotificationTrigger = 'all' | 'failed_only' | 'success_only';
@@ -33,7 +33,25 @@ export interface ChatChannelConfig {
   headers?: Record<string, string>;
 }
 
-export type ChannelConfig = EmailChannelConfig | ChatChannelConfig;
+/**
+ * Non-secret configuration for the gateway channel.
+ *
+ * Contract: for every recipient the channel POSTs
+ * `{items: [{receiverUid, title, body?, url?}]}` to `apiUrl`. Any push
+ * gateway implementing this envelope works — auth goes in `headers`
+ * (stored encrypted alongside the URL). `titleLimit` / `bodyLimit` are
+ * optional per-channel message length caps; unset means no cap (the
+ * gateway is free to reject oversized items).
+ */
+export interface GatewayChannelConfig {
+  /** URL receiving the per-recipient batch POST. */
+  apiUrl: string;
+  /** Optional max lengths for rendered title / body text. */
+  titleLimit?: number;
+  bodyLimit?: number;
+}
+
+export type ChannelConfig = EmailChannelConfig | ChatChannelConfig | GatewayChannelConfig;
 
 /** Values substituted into chat templates. */
 export interface NotificationContext {

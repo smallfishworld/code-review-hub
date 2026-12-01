@@ -33,6 +33,15 @@ interface ChatForm {
   template: string;
 }
 
+interface GatewayForm {
+  name: string;
+  apiUrl: string;
+  headers: string;
+  titleLimit: string;
+  bodyLimit: string;
+  template: string;
+}
+
 const emptyEmail: EmailForm = {
   name: '',
   host: '',
@@ -43,6 +52,17 @@ const emptyEmail: EmailForm = {
   username: '',
   password: '',
 };
+
+const makeEmptyGateway = (): GatewayForm => ({
+  name: '',
+  apiUrl: '',
+  headers: '',
+  titleLimit: '',
+  bodyLimit: '',
+  template: '',
+});
+
+type ChannelKind = 'email' | 'chat' | 'gateway';
 
 const TRIGGER_KEYS: [Trigger, MessageKey][] = [
   ['all', 'notifications.trigger.all'],
@@ -102,9 +122,10 @@ export function NotificationsPage() {
     template: t('notifications.defaultTemplate'),
   });
 
-  const [kind, setKind] = useState<'email' | 'chat'>('email');
+  const [kind, setKind] = useState<ChannelKind>('email');
   const [email, setEmail] = useState<EmailForm>(emptyEmail);
   const [chat, setChat] = useState<ChatForm>(makeEmptyChat);
+  const [gateway, setGateway] = useState<GatewayForm>(makeEmptyGateway);
   const [editingId, setEditingId] = useState<number | null>(null);
   const [editingWebhookHint, setEditingWebhookHint] = useState<string>('');
   const [busy, setBusy] = useState(false);
@@ -132,14 +153,20 @@ export function NotificationsPage() {
     headers: useId(),
     template: useId(),
     templateHint: useId(),
+    apiUrl: useId(),
+    pushHeaders: useId(),
+    titleLimit: useId(),
+    bodyLimit: useId(),
+    gwTemplate: useId(),
   };
 
-  const startCreate = (type: 'email' | 'chat', scroll = false) => {
+  const startCreate = (type: ChannelKind, scroll = false) => {
     setKind(type);
     setEditingId(null);
     setEditingWebhookHint('');
     setEmail(emptyEmail);
     setChat(makeEmptyChat());
+    setGateway(makeEmptyGateway());
     if (scroll) scrollToChannelForm();
   };
 
@@ -165,6 +192,24 @@ export function NotificationsPage() {
         to: (cfg.to ?? []).join('\n'),
         username: cfg.username ?? '',
         password: '',
+      });
+    } else if (c.type === 'gateway') {
+      setEditingWebhookHint('');
+      const cfg = c.config as {
+        apiUrl?: string;
+        titleLimit?: number;
+        bodyLimit?: number;
+        headers?: Record<string, string>;
+      };
+      setGateway({
+        name: c.name,
+        apiUrl: cfg.apiUrl ?? '',
+        headers: Object.entries(cfg.headers ?? {})
+          .map(([k, v]) => `${k}: ${v}`)
+          .join('\n'),
+        titleLimit: cfg.titleLimit ? String(cfg.titleLimit) : '',
+        bodyLimit: cfg.bodyLimit ? String(cfg.bodyLimit) : '',
+        template: c.template ?? '',
       });
     } else {
       const cfg = c.config as { webhookUrl?: string; headers?: Record<string, string> };
@@ -202,6 +247,26 @@ export function NotificationsPage() {
         };
         if (editingId === null) await api.post('/api/notifications/channels', payload);
         else await api.put(`/api/notifications/channels/${editingId}`, payload);
+      } else if (kind === 'gateway') {
+        const headers: Record<string, string> = {};
+        for (const line of gateway.headers.split('\n')) {
+          const idx = line.indexOf(':');
+          if (idx === -1) continue;
+          const key = line.slice(0, idx).trim();
+          const value = line.slice(idx + 1).trim();
+          if (key && value) headers[key] = value;
+        }
+        const payload = {
+          type: 'gateway',
+          name: gateway.name.trim(),
+          apiUrl: gateway.apiUrl.trim(),
+          headers,
+          titleLimit: gateway.titleLimit.trim() === '' ? undefined : Number(gateway.titleLimit),
+          bodyLimit: gateway.bodyLimit.trim() === '' ? undefined : Number(gateway.bodyLimit),
+          template: gateway.template.trim() === '' ? undefined : gateway.template,
+        };
+        if (editingId === null) await api.post('/api/notifications/channels', payload);
+        else await api.put(`/api/notifications/channels/${editingId}`, payload);
       } else {
         const headers: Record<string, string> = {};
         for (const line of chat.headers.split('\n')) {
@@ -226,6 +291,7 @@ export function NotificationsPage() {
       setEditingWebhookHint('');
       setEmail(emptyEmail);
       setChat(makeEmptyChat());
+      setGateway(makeEmptyGateway());
       await channels.reload();
     } catch (err) {
       flash.fail(errorText(err));
@@ -405,7 +471,7 @@ export function NotificationsPage() {
             <h2 id="channel-form-title">
               {editingId === null
                 ? t('notifications.form.createTitle')
-                : `${t('notifications.form.editTitle')} (${kind === 'email' ? t('notifications.type.email') : t('notifications.type.chat')})`}
+                : `${t('notifications.form.editTitle')} (${kind === 'email' ? t('notifications.type.email') : kind === 'gateway' ? t('notifications.type.gateway') : t('notifications.type.chat')})`}
             </h2>
             {editingId === null ? (
               <div className="share-filter-group" role="tablist" aria-label={t('notifications.form.channelTypeAria')}>
@@ -427,6 +493,15 @@ export function NotificationsPage() {
                 >
                   {t('notifications.type.chat')}
                 </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={kind === 'gateway'}
+                  className={`share-filter-pill ${kind === 'gateway' ? 'active' : ''}`}
+                  onClick={() => setKind('gateway')}
+                >
+                  {t('notifications.type.gateway')}
+                </button>
               </div>
             ) : (
               <button
@@ -444,12 +519,12 @@ export function NotificationsPage() {
               <input
                 id={ids.name}
                 name="channelName"
-                value={kind === 'email' ? email.name : chat.name}
-                onChange={(e) =>
-                  kind === 'email'
-                    ? setEmail({ ...email, name: e.target.value })
-                    : setChat({ ...chat, name: e.target.value })
-                }
+                value={kind === 'email' ? email.name : kind === 'gateway' ? gateway.name : chat.name}
+                onChange={(e) => {
+                  if (kind === 'email') setEmail({ ...email, name: e.target.value });
+                  else if (kind === 'gateway') setGateway({ ...gateway, name: e.target.value });
+                  else setChat({ ...chat, name: e.target.value });
+                }}
                 required
               />
             </label>
@@ -528,6 +603,71 @@ export function NotificationsPage() {
                     />
                   </label>
                 </div>
+              </>
+            ) : kind === 'gateway' ? (
+              <>
+                <label htmlFor={ids.apiUrl}>
+                  {t('notifications.form.apiUrl')}
+                  <input
+                    id={ids.apiUrl}
+                    name="apiUrl"
+                    value={gateway.apiUrl}
+                    onChange={(e) => setGateway({ ...gateway, apiUrl: e.target.value })}
+                    placeholder="http://localhost:3100/api/send-batch"
+                    required
+                  />
+                </label>
+                <label htmlFor={ids.pushHeaders}>
+                  {t('notifications.form.headers')}
+                  <textarea
+                    id={ids.pushHeaders}
+                    rows={2}
+                    value={gateway.headers}
+                    onChange={(e) => setGateway({ ...gateway, headers: e.target.value })}
+                    placeholder="X-Gateway-Key: xxx"
+                  />
+                </label>
+                <div className="two-col">
+                  <label htmlFor={ids.titleLimit}>
+                    {t('notifications.form.titleLimit')}
+                    <input
+                      id={ids.titleLimit}
+                      type="number"
+                      min={1}
+                      max={10000}
+                      value={gateway.titleLimit}
+                      onChange={(e) => setGateway({ ...gateway, titleLimit: e.target.value })}
+                    />
+                  </label>
+                  <label htmlFor={ids.bodyLimit}>
+                    {t('notifications.form.bodyLimit')}
+                    <input
+                      id={ids.bodyLimit}
+                      type="number"
+                      min={1}
+                      max={10000}
+                      value={gateway.bodyLimit}
+                      onChange={(e) => setGateway({ ...gateway, bodyLimit: e.target.value })}
+                    />
+                  </label>
+                </div>
+                <label htmlFor={ids.gwTemplate}>
+                  {t('notifications.form.template')}
+                  <textarea
+                    id={ids.gwTemplate}
+                    rows={4}
+                    value={gateway.template}
+                    onChange={(e) => setGateway({ ...gateway, template: e.target.value })}
+                    aria-describedby={ids.templateHint}
+                  />
+                </label>
+                <p className="muted small" id={ids.templateHint}>
+                  {t('notifications.form.templateHintPrefix', {
+                    placeholders: PLACEHOLDERS.join(' '),
+                  })}
+                  {t('notifications.form.gatewayTemplateHint')}
+                </p>
+                <p className="muted small form-hint">{t('notifications.form.pushHint')}</p>
               </>
             ) : (
               <>
@@ -615,6 +755,13 @@ export function NotificationsPage() {
                 >
                   + {t('notifications.addChat')}
                 </button>
+                <button
+                  type="button"
+                  className="secondary small"
+                  onClick={() => startCreate('gateway', true)}
+                >
+                  + {t('notifications.addGateway')}
+                </button>
               </div>
             </div>
             {channels.data && channels.data.length === 0 && (
@@ -644,13 +791,17 @@ export function NotificationsPage() {
                             <span className={`tag ${c.type}`}>
                               {c.type === 'email'
                                 ? t('notifications.type.email')
-                                : t('notifications.type.chatShort')}
+                                : c.type === 'gateway'
+                                  ? t('notifications.type.gatewayShort')
+                                  : t('notifications.type.chatShort')}
                             </span>
                           </td>
                           <td className="mono small ellipsis">
                             {c.type === 'email'
                               ? `${String(c.config.host ?? '')}:${String(c.config.port ?? '')}`
-                              : String(c.config.webhookUrl ?? '')}
+                              : c.type === 'gateway'
+                                ? String(c.config.apiUrl ?? '')
+                                : String(c.config.webhookUrl ?? '')}
                           </td>
                           <td className="nowrap">
                             <span className={c.enabled ? 'dot ok' : 'dot off'} />

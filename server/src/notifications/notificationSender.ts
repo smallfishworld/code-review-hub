@@ -5,6 +5,7 @@ import type { ReportService } from '../tasks/reportService.js';
 import type { ChannelService, ChannelDto } from './channelService.js';
 import type { EmailChannel } from './emailChannel.js';
 import type { ChatChannel } from './chatChannel.js';
+import type { GatewayChannel } from './gatewayChannel.js';
 import { matchesTrigger, type NotificationContext } from './types.js';
 import { statusLabel, formatCommitDate } from './render.js';
 
@@ -60,6 +61,7 @@ export class NotificationSender {
     private readonly channels: ChannelService,
     private readonly email: EmailChannel,
     private readonly chat: ChatChannel,
+    private readonly gateway: GatewayChannel,
     private readonly reports: ReportService,
     options: SenderOptions = {}
   ) {
@@ -263,6 +265,8 @@ export class NotificationSender {
           } else {
             await this.email.send(channel.id, context);
           }
+        } else if (channel.type === 'gateway') {
+          await this.gateway.send(channel.id, context);
         } else {
           await this.chat.send(channel.id, context);
         }
