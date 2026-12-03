@@ -225,6 +225,8 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ needs.prepare.outputs.tag }}
+          target_commitish: ${{ github.sha }}
+          fail_on_unmatched_files: true
           name: "Code Review Hub ${{ needs.prepare.outputs.tag }}"
           body_path: release-notes.md
           draft: ${{ needs.prepare.outputs.draft == 'true' }}
