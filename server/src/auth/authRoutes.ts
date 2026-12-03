@@ -7,7 +7,7 @@ import {
   SessionStore,
   hasPermission,
   type AuthUser,
-  type InitialAdminCredentials,
+  type InitialAdminSetup,
 } from './authenticator.js';
 import { ALL_PERMISSIONS, requiredAccessFor } from './permissions.js';
 import {
@@ -28,7 +28,7 @@ export const SESSION_COOKIE = 'crp_session';
 export interface AuthOptions {
   /** Disable the guard entirely (tests / trusted deployments). */
   loginRequired?: boolean;
-  /** Data directory where initial-admin-password.txt is written on first run. */
+  /** Data directory for the generated credential, required if no initial password is supplied. */
   dataDir?: string;
   /** Optional explicit initial password for `admin` (defaults to random 12-char password). */
   initialAdminPassword?: string;
@@ -84,7 +84,7 @@ export function buildAuthRoutes(
   users: UserService;
   registrations: RegistrationService;
   audit: AuditLogger;
-  initialAdmin: InitialAdminCredentials | null;
+  initialAdmin: InitialAdminSetup | null;
   guard: (req: FastifyRequest, reply: FastifyReply) => Promise<void>;
 } {
   const sessions = new SessionStore(db);

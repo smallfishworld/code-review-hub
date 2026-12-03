@@ -126,9 +126,8 @@ describe('share routes with a getter base url', () => {
   it('re-resolves the prefix per call while the token stays stable', async () => {
     let current = 'http://first.local';
     const app = Fastify({ trustProxy: true });
-    const auth = buildAuthRoutes(db, { loginRequired: true });
+    const auth = buildAuthRoutes(db, { loginRequired: true, initialAdminPassword: 'AdminPass123!' });
     auth.register(app);
-    auth.auth.bootstrapAdminForTest('admin', 'AdminPass123!');
     const share = buildShareRoutes(db, reports, { baseUrl: () => current, dataDir: dir });
     share.register(app);
     await app.ready();
@@ -182,9 +181,8 @@ describe('share routes with a getter base url', () => {
 describe('share routes with auth guard + memory feedback', () => {
   it('匿名访问分享页并提交误报 / 已修复 / 不修复可写入项目记忆且拒绝冲突标记', async () => {
     const app = Fastify({ trustProxy: true });
-    const auth = buildAuthRoutes(db, { loginRequired: true });
+    const auth = buildAuthRoutes(db, { loginRequired: true, initialAdminPassword: 'AdminPass123!' });
     auth.register(app);
-    auth.auth.bootstrapAdminForTest('admin', 'AdminPass123!');
     const share = buildShareRoutes(db, reports, { baseUrl: 'http://localhost:3000', dataDir: dir });
     share.register(app);
     await app.ready();
