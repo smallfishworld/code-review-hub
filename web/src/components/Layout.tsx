@@ -195,7 +195,7 @@ export function Layout() {
         <div className="brand">
           <img className="brand-mark" src="/logo.png" alt="" aria-hidden="true" width={32} height={32} />
           <div className="brand-text">
-            <span className="brand-title">{t('app.name')}</span>
+            <span className="brand-title">code-review-hub</span>
             <span className="brand-sub">{t('app.subtitle')}</span>
           </div>
         </div>

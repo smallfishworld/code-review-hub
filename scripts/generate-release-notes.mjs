@@ -77,8 +77,8 @@ function extractChangelogSection(changelogPath, version) {
   const nextH2 = rest.search(/^## /m);
   const section = (nextH2 >= 0 ? rest.slice(0, nextH2) : rest).trim();
 
-  const enMatch = section.match(/^### English\s*\n([\s\S]*?)(?=^### |\s*$)/m);
-  const zhMatch = section.match(/^### (?:简体中文|中文)\s*\n([\s\S]*?)(?=^### |\s*$)/m);
+  const enMatch = section.match(/^### English\s*\n([\s\S]*?)(?=^### |(?![\s\S]))/m);
+  const zhMatch = section.match(/^### (?:简体中文|中文)\s*\n([\s\S]*?)(?=^### |(?![\s\S]))/m);
 
   if (enMatch || zhMatch) {
     return {
