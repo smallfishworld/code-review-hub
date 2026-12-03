@@ -623,4 +623,27 @@ export const en: Record<MessageKey, string> = {
   'settings.password.hint': 'At least 6 characters. Currently only admin password login is enabled; SSO (OA / LDAP) is a reserved extension point.',
   'settings.password.submit': 'Update Password',
   'settings.password.toastUpdated': 'Admin password updated',
+  'settings.baseUrl.title': 'Public Base URL',
+  'settings.baseUrl.subtitle':
+    'Address prefix for report / share links inside notifications; applies immediately after saving, no restart',
+  'settings.baseUrl.loading': 'Loading current configuration…',
+  'settings.baseUrl.effectiveLabel': 'Effective URL: ',
+  'settings.baseUrl.sourceSetting': 'database setting',
+  'settings.baseUrl.sourceEnv': 'PUBLIC_BASE_URL env var',
+  'settings.baseUrl.sourceDefault': 'default',
+  'settings.baseUrl.envHint':
+    'Currently using the env var or the built-in default; saving above switches to the database setting, which takes precedence.',
+  'settings.baseUrl.inputLabel': 'Public base URL',
+  'settings.baseUrl.inputHint':
+    'An IP, DNS name or computer name, e.g. http://192.168.1.10:3000. Recipients must be able to reach this address or the link will not open.',
+  'settings.baseUrl.save': 'Save',
+  'settings.baseUrl.saving': 'Saving…',
+  'settings.baseUrl.clear': 'Clear',
+  'settings.baseUrl.detect': 'Detect addresses',
+  'settings.baseUrl.detecting': 'Detecting…',
+  'settings.baseUrl.detectResultTitle': 'Hostname: {name}. Available LAN IPv4 addresses:',
+  'settings.baseUrl.useAddress': 'Use',
+  'settings.baseUrl.noAddresses': 'No LAN IPv4 address detected',
+  'settings.baseUrl.toastSaved': 'Saved. New links will use {url}',
+  'settings.baseUrl.toastCleared': 'Cleared. Falling back to the env var or the default address',
 };

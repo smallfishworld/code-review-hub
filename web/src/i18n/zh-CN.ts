@@ -621,6 +621,27 @@ export const zhCN = {
   'settings.password.hint': '至少 8 位，需同时包含字母和数字。',
   'settings.password.submit': '更新密码',
   'settings.password.toastUpdated': '密码已更新',
+  'settings.baseUrl.title': '公网访问地址',
+  'settings.baseUrl.subtitle': '通知中报告 / 分享链接使用的地址前缀，保存后立即生效，无需重启',
+  'settings.baseUrl.loading': '正在加载当前配置…',
+  'settings.baseUrl.effectiveLabel': '当前生效地址：',
+  'settings.baseUrl.sourceSetting': '数据库配置',
+  'settings.baseUrl.sourceEnv': '环境变量 PUBLIC_BASE_URL',
+  'settings.baseUrl.sourceDefault': '默认值',
+  'settings.baseUrl.envHint': '当前使用环境变量或默认地址；在上方保存后即改为数据库配置并优先生效。',
+  'settings.baseUrl.inputLabel': '公网访问地址',
+  'settings.baseUrl.inputHint':
+    '支持 IP、域名或计算机名，例如 http://192.168.1.10:3000。收件人必须能访问该地址，否则链接无法打开。',
+  'settings.baseUrl.save': '保存',
+  'settings.baseUrl.saving': '保存中…',
+  'settings.baseUrl.clear': '清除',
+  'settings.baseUrl.detect': '探测本机地址',
+  'settings.baseUrl.detecting': '探测中…',
+  'settings.baseUrl.detectResultTitle': '主机名：{name}，可选局域网 IPv4 地址：',
+  'settings.baseUrl.useAddress': '使用',
+  'settings.baseUrl.noAddresses': '未检测到局域网 IPv4 地址',
+  'settings.baseUrl.toastSaved': '已保存，新链接将使用 {url}',
+  'settings.baseUrl.toastCleared': '已清除，恢复使用环境变量或默认地址',
 } as const;
 
 export type MessageKey = keyof typeof zhCN;

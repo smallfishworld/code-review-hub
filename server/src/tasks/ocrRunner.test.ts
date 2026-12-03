@@ -7,7 +7,7 @@ import { openDatabase } from '../db/database.js';
 import { SecretStore } from '../crypto/secrets.js';
 import { CredentialService } from '../crypto/credentialService.js';
 import { TaskQueue } from './taskQueue.js';
-import { OcrRunner, workCopyDir } from './ocrRunner.js';
+import { OcrRunner, buildAgentEnv, workCopyDir } from './ocrRunner.js';
 import { LogService } from '../logs/logService.js';
 import type Database from 'better-sqlite3';
 
@@ -103,6 +103,36 @@ function makeRunnerQueue(
   void mode;
   return new TaskQueue(db, runner.executor, 2);
 }
+
+describe('buildAgentEnv (deny-by-default env whitelist)', () => {
+  it('keeps OS/runtime plumbing and drops everything else, including platform secrets', () => {
+    const savedPath = process.env.PATH;
+    process.env.PATH = savedPath ?? '/usr/bin';
+    process.env.INIT_ADMIN_PASSWORD = 'top-secret';
+    process.env.CRP_CUSTOM_THING = 'leak-me';
+    process.env.HTTPS_PROXY = 'http://proxy.corp:8080';
+    process.env.SVN_SSH = 'C:/tools/ssh.exe';
+    try {
+      const env = buildAgentEnv();
+      expect(env.PATH).toBe(savedPath ?? '/usr/bin');
+      expect(env.HTTPS_PROXY).toBe('http://proxy.corp:8080');
+      expect(env.SVN_SSH).toBe('C:/tools/ssh.exe');
+      expect(env.INIT_ADMIN_PASSWORD).toBeUndefined();
+      expect(env.CRP_CUSTOM_THING).toBeUndefined();
+    } finally {
+      delete process.env.INIT_ADMIN_PASSWORD;
+      delete process.env.CRP_CUSTOM_THING;
+      delete process.env.HTTPS_PROXY;
+      delete process.env.SVN_SSH;
+    }
+  });
+
+  it('applies per-task overrides on top of the whitelist (isolated HOME)', () => {
+    const env = buildAgentEnv({ HOME: '/tmp/ocr-home', USERPROFILE: '/tmp/ocr-home' });
+    expect(env.HOME).toBe('/tmp/ocr-home');
+    expect(env.USERPROFILE).toBe('/tmp/ocr-home');
+  });
+});
 
 describe('OcrRunner + TaskQueue integration (fake ocr)', () => {
   it('succeeds: prepares git clone, runs ocr, writes report file', async () => {

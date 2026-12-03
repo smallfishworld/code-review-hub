@@ -5,6 +5,7 @@ import { MemoryStore } from '../memory/store.js';
 import { FeedbackError, processFeedback, type FeedbackVerdict } from '../memory/feedback.js';
 import { clientIpOf } from '../auth/authRoutes.js';
 import { ShareError, ShareService } from './shareService.js';
+import type { BaseUrlSource } from '../settings/settingsService.js';
 
 /**
  * Share-link routes (access control, phase 2).
@@ -26,7 +27,7 @@ import { ShareError, ShareService } from './shareService.js';
 export function buildShareRoutes(
   db: Database.Database,
   reports: ReportService,
-  options: { baseUrl?: string; dataDir?: string } = {}
+  options: { baseUrl?: BaseUrlSource; dataDir?: string } = {}
 ): {
   register: (app: FastifyInstance) => void;
   service: ShareService;
@@ -34,13 +35,17 @@ export function buildShareRoutes(
   shareUrlFor: (taskId: number) => string | null;
 } {
   const service = new ShareService(db, reports);
-  const baseUrl = (options.baseUrl ?? '').replace(/\/+$/, '');
+  // Resolved per call so admin-side base-url saves take effect immediately.
+  const baseUrl = (): string => {
+    const raw = typeof options.baseUrl === 'function' ? options.baseUrl() : options.baseUrl;
+    return (raw ?? '').replace(/\/+$/, '');
+  };
   const memory = options.dataDir ? new MemoryStore(db, options.dataDir) : null;
 
   const shareUrlFor = (taskId: number): string | null => {
     try {
       const row = service.ensure(taskId);
-      return `${baseUrl}/share/${row.token}`;
+      return `${baseUrl()}/share/${row.token}`;
     } catch {
       return null;
     }
@@ -125,7 +130,7 @@ export function buildShareRoutes(
       try {
         const row = service.get(Number(id));
         if (!row) return reply.code(404).send({ message: '该任务没有分享链接' });
-        return { token: row.token, url: `${baseUrl}/share/${row.token}`, rotatedAt: row.rotated_at };
+        return { token: row.token, url: `${baseUrl()}/share/${row.token}`, rotatedAt: row.rotated_at };
       } catch (err) {
         return handle(err, reply);
       }
@@ -137,7 +142,7 @@ export function buildShareRoutes(
         const row = service.ensure(Number(id));
         return reply.code(201).send({
           token: row.token,
-          url: `${baseUrl}/share/${row.token}`,
+          url: `${baseUrl()}/share/${row.token}`,
           rotatedAt: row.rotated_at,
         });
       } catch (err) {
@@ -151,7 +156,7 @@ export function buildShareRoutes(
         const row = service.rotate(Number(id));
         return {
           token: row.token,
-          url: `${baseUrl}/share/${row.token}`,
+          url: `${baseUrl()}/share/${row.token}`,
           rotatedAt: row.rotated_at,
         };
       } catch (err) {

@@ -122,6 +122,63 @@ describe('ShareService', () => {
   });
 });
 
+describe('share routes with a getter base url', () => {
+  it('re-resolves the prefix per call while the token stays stable', async () => {
+    let current = 'http://first.local';
+    const app = Fastify({ trustProxy: true });
+    const auth = buildAuthRoutes(db, { loginRequired: true });
+    auth.register(app);
+    auth.auth.bootstrapAdminForTest('admin', 'AdminPass123!');
+    const share = buildShareRoutes(db, reports, { baseUrl: () => current, dataDir: dir });
+    share.register(app);
+    await app.ready();
+
+    try {
+      const createRes = await app.inject({
+        method: 'POST',
+        url: `/api/tasks/${taskId}/share`,
+        headers: { authorization: 'Bearer x' },
+      });
+      // Bearer 'x' is not a real session — need a real login first.
+      if (createRes.statusCode === 401) {
+        const login = await app.inject({
+          method: 'POST',
+          url: '/api/auth/login',
+          payload: { username: 'admin', password: 'AdminPass123!' },
+        });
+        const { token: session } = login.json() as { token: string };
+        const authHeader = { authorization: `Bearer ${session}` };
+        // The routes bootstrap created this admin with must_change_password=1;
+        // complete the forced change before calling protected APIs.
+        const ch = await app.inject({
+          method: 'POST',
+          url: '/api/me/password',
+          headers: authHeader,
+          payload: { currentPassword: 'AdminPass123!', password: 'NewPass123!' },
+        });
+        expect(ch.statusCode).toBe(200);
+        const created = await app.inject({ method: 'POST', url: `/api/tasks/${taskId}/share`, headers: authHeader });
+        expect(created.statusCode).toBe(201);
+        expect((created.json() as { url: string }).url).toBe(
+          `${current}/share/${svc.get(taskId)!.token}`
+        );
+
+        // Change the getter's return value: new URL prefix, same token, no restart.
+        current = 'http://second.local:8080';
+        const fetched = await app.inject({ method: 'GET', url: `/api/tasks/${taskId}/share`, headers: authHeader });
+        expect(fetched.statusCode).toBe(200);
+        const body = fetched.json() as { token: string; url: string };
+        expect(body.token).toBe(svc.get(taskId)!.token);
+        expect(body.url).toBe(`${current}/share/${body.token}`);
+      } else {
+        throw new Error(`unexpected status ${createRes.statusCode}`);
+      }
+    } finally {
+      await app.close();
+    }
+  });
+});
+
 describe('share routes with auth guard + memory feedback', () => {
   it('匿名访问分享页并提交误报 / 已修复 / 不修复可写入项目记忆且拒绝冲突标记', async () => {
     const app = Fastify({ trustProxy: true });

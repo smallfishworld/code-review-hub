@@ -23,6 +23,8 @@ import { buildProviderRoutes } from './providers/providerRoutes.js';
 import { buildNotificationRoutes } from './notifications/notificationRoutes.js';
 import { buildShareRoutes } from './share/shareRoutes.js';
 import { buildAuthRoutes } from './auth/authRoutes.js';
+import { SettingsService } from './settings/settingsService.js';
+import { buildSettingsRoutes } from './settings/settingsRoutes.js';
 import { LogService } from './logs/logService.js';
 import { buildLogRoutes } from './logs/logRoutes.js';
 import { existsSync } from 'node:fs';
@@ -106,6 +108,8 @@ async function main() {
 
   const monitor = new MonitorService(db, credentials, queue, { dataDir, logs });
   const workspaceInit = new WorkspaceInitService(db, credentials, dataDir, logs);
+  // Runtime-editable settings; the fallback matches the pre-setting behavior.
+  const settings = new SettingsService(db, { fallbackBaseUrl: `http://localhost:${port}` });
 
   // --- HTTP routes ---------------------------------------------------------
   // Auth guard first: it hooks onRequest for /api/*.
@@ -176,7 +180,7 @@ async function main() {
   }).register(app);
   buildTaskRoutes(db, credentials, queue, dataDir).register(app);
   const share = buildShareRoutes(db, reports, {
-    baseUrl: process.env.PUBLIC_BASE_URL ?? `http://localhost:${port}`,
+    baseUrl: () => settings.effectiveBaseUrl(),
     dataDir,
   });
   share.register(app);
@@ -186,10 +190,11 @@ async function main() {
   buildEngineRoutes(db, credentials, { dataDir }).register(app);
   buildMcpRoutes(db).register(app);
   buildMemoryRoutes(db, credentials, dataDir).register(app);
+  buildSettingsRoutes(db, settings).register(app);
   const notifications = buildNotificationRoutes(db, credentials, {
     reports,
     senderOptions: {
-      baseUrl: process.env.PUBLIC_BASE_URL ?? `http://localhost:${port}`,
+      baseUrl: () => settings.effectiveBaseUrl(),
       // Pushed links point at the read-only share page, not the console.
       shareUrlFor: share.shareUrlFor,
     },

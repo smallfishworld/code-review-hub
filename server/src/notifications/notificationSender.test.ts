@@ -160,11 +160,11 @@ function addGatewayChannel(name: string, enabled = true): number {
 function sender(
   email: EmailChannel,
   chat: ChatChannel,
-  options: { attempts?: number; sleep?: (ms: number) => Promise<void> } = {},
+  options: { attempts?: number; sleep?: (ms: number) => Promise<void>; baseUrl?: string | (() => string) } = {},
   gateway: GatewayChannel = fakeGateway().gateway
 ): NotificationSender {
   return new NotificationSender(db, channels, email, chat, gateway, reports, {
-    baseUrl: 'http://crp.local',
+    baseUrl: options.baseUrl ?? 'http://crp.local',
     attempts: options.attempts,
     retryDelaysMs: [1, 1],
     sleep: options.sleep ?? (async () => {}),
@@ -198,6 +198,56 @@ describe('notification sender', () => {
 
     const logs = sender(email, chat).logs({ taskId: task.id });
     expect(logs.map((l) => l.status)).toEqual(['sent', 'sent']);
+  });
+
+  it('pushes only the final repository name, never a path or URL', async () => {
+    const info = db
+      .prepare(
+        "INSERT INTO repo (type, name, url) VALUES ('svn', 'team/firmware-repo.git', 'svn://srv/team/firmware-repo')"
+      )
+      .run();
+    const repoId = Number(info.lastInsertRowid);
+    const task = addTask(repoId, 'succeeded');
+    db.prepare(
+      `INSERT INTO report (task_id, summary, issue_count, raw_path, parsed_ok)
+       VALUES (?, 'ok', 0, '/tmp/c.json', 1)`
+    ).run(task.id);
+    addChatChannel('bot');
+    const { email } = fakeEmail();
+    const { chat, payloads } = fakeChat();
+    await sender(email, chat).notify(task);
+    const text = (payloads[0] as { text: string }).text;
+    expect(text).toContain('【代码评审】firmware-repo');
+    expect(text).not.toContain('team/');
+    expect(text).not.toContain('svn://');
+  });
+
+  it('reads a getter baseUrl at send time so console saves apply without a restart', async () => {
+    const repoId = addRepo();
+    addChatChannel('bot');
+    let base = 'http://first.local';
+    const { email } = fakeEmail();
+    const { chat, payloads } = fakeChat();
+    const s = sender(email, chat, { baseUrl: () => base });
+
+    const first = addTask(repoId, 'succeeded');
+    db.prepare(
+      `INSERT INTO report (task_id, summary, issue_count, raw_path, parsed_ok)
+       VALUES (?, 'ok', 0, '/tmp/a.json', 1)`
+    ).run(first.id);
+    await s.notify(first);
+    expect((payloads[0] as { text: string }).text).toContain('http://first.local/tasks/');
+
+    base = 'http://second.local:8080';
+    const second = addTask(repoId, 'succeeded');
+    db.prepare(
+      `INSERT INTO report (task_id, summary, issue_count, raw_path, parsed_ok)
+       VALUES (?, 'ok', 0, '/tmp/b.json', 1)`
+    ).run(second.id);
+    await s.notify(second);
+    const text = (payloads[1] as { text: string }).text;
+    expect(text).toContain('http://second.local:8080/tasks/');
+    expect(text).not.toContain('first.local');
   });
 
   it('honours the failed_only trigger rule', async () => {
@@ -403,7 +453,7 @@ describe('notification sender', () => {
   it('renders the stored template for gateway notifications', async () => {
     const repoId = addRepo();
     const task = addTask(repoId, 'succeeded');
-    const dto = channels.create({
+    channels.create({
       type: 'gateway',
       name: 'gw-custom',
       apiUrl: 'http://gw.example.com/api/send-batch',

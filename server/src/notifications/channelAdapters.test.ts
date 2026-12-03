@@ -114,9 +114,9 @@ describe('chat template rendering', () => {
 
 describe('email rendering', () => {
   it('renders subject, text and escaped HTML', () => {
-    const rendered = renderEmail({ ...context, repo: '<b>r</b>' });
+    const rendered = renderEmail({ ...context, repo: '<b>r</b>', repo_url: 'svn://demo/srv/main' });
     expect(rendered.subject).toBe('【代码评审】<b>r</b> 1234 成功');
-    expect(rendered.text).toContain('仓库：<b>r</b>');
+    expect(rendered.text).toContain('仓库：<b>r</b>（svn://demo/srv/main）');
     expect(rendered.html).toContain('&lt;b&gt;r&lt;/b&gt;');
     expect(rendered.html).not.toContain('<b>r</b>');
   });

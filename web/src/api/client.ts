@@ -361,6 +361,19 @@ export interface DepRepairResult {
   report: { results: DepInfo[]; ok: boolean };
 }
 
+export interface BaseUrlSetting {
+  /** DB-configured value; null when unset (env var / default applies). */
+  value: string | null;
+  /** Prefix actually used to build report / share links right now. */
+  effective: string;
+  source: 'setting' | 'env' | 'default';
+}
+
+export interface NetworkInfo {
+  hostname: string;
+  addresses: { name: string; address: string }[];
+}
+
 export type LogLevel = 'debug' | 'info' | 'warn' | 'error';
 
 export interface LogLine {

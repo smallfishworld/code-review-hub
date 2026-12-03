@@ -53,6 +53,71 @@ export interface RepoAuthInfo {
 }
 
 /**
+ * Deny-by-default environment for the review-agent subprocess.
+ *
+ * The agent reads untrusted code under review and runs third-party MCP
+ * servers, so the threat model must assume it (or a child it spawns) can be
+ * coaxed into reading its environment. Inheriting the platform process env
+ * wholesale would expose deployment secrets (INIT_ADMIN_PASSWORD, custom
+ * service variables, ...) to that surface. Only the OS / runtime plumbing
+ * ocr, svn, git and node-based MCP stdio servers need passes through;
+ * everything else — including everything the platform adds on top of the
+ * base image — is dropped.
+ */
+const AGENT_ENV_EXACT = new Set([
+  // path resolution & process spawning (Windows: svn/git need SystemRoot,
+  // node children need ComSpec; npm shim resolution needs PATHEXT)
+  'path',
+  'pathext',
+  'systemroot',
+  'systemdrive',
+  'windir',
+  'comspec',
+  // home (replaced per-task by the isolated ocr HOME via overrides)
+  'home',
+  'userprofile',
+  // scratch dirs
+  'temp',
+  'tmp',
+  // common Windows install roots
+  'programfiles',
+  'programfiles(x86)',
+  'programw6432',
+  'commonprogramfiles',
+  'commonprogramfiles(x86)',
+  'programdata',
+  'appdata',
+  'localappdata',
+  // locale / timezone (output encoding)
+  'lang',
+  'language',
+  'lc_all',
+  'lc_ctype',
+  'tz',
+  // outbound proxy / TLS (LLM API calls may need proxy or custom CA)
+  'http_proxy',
+  'https_proxy',
+  'no_proxy',
+  'ssl_cert_file',
+  'ssl_cert_dir',
+]);
+/** Tool-specific families (auth helpers, config overrides) allowed by prefix. */
+const AGENT_ENV_PREFIXES = ['svn_', 'git_', 'ssh_'];
+
+/** Build the agent subprocess env: platform env filtered by whitelist + per-task overrides. */
+export function buildAgentEnv(overrides?: Record<string, string>): Record<string, string> {
+  const base: Record<string, string> = {};
+  for (const [key, value] of Object.entries(process.env)) {
+    if (value === undefined) continue;
+    const lower = key.toLowerCase();
+    if (AGENT_ENV_EXACT.has(lower) || AGENT_ENV_PREFIXES.some((p) => lower.startsWith(p))) {
+      base[key] = value;
+    }
+  }
+  return overrides ? { ...base, ...overrides } : base;
+}
+
+/**
  * Engine-boundary validation for admin-configured repo fields (policy:
  * securityInvariants). URLs must carry a known VCS protocol or be absolute
  * filesystem paths (local repos are a supported use case), and must contain
@@ -248,9 +313,7 @@ export class OcrRunner {
         // our stdout/stderr pipes open — killing only the leader would then
         // leave the task hanging until the child exits on its own.
         detached: process.platform !== 'win32',
-        env: envOverrides
-          ? { ...(process.env as Record<string, string>), ...envOverrides }
-          : undefined,
+        env: buildAgentEnv(envOverrides),
       });
       // On Windows, killing a shell shim only kills cmd.exe — the actual
       // ocr (grandchild) keeps running. Kill the whole tree instead. The

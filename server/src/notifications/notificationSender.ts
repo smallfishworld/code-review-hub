@@ -8,6 +8,7 @@ import type { ChatChannel } from './chatChannel.js';
 import type { GatewayChannel } from './gatewayChannel.js';
 import { matchesTrigger, type NotificationContext } from './types.js';
 import { statusLabel, formatCommitDate } from './render.js';
+import type { BaseUrlSource } from '../settings/settingsService.js';
 
 /**
  * Notification sender (task 6.4).
@@ -20,8 +21,8 @@ import { statusLabel, formatCommitDate } from './render.js';
  */
 
 export interface SenderOptions {
-  /** Public base URL used to build report links. */
-  baseUrl?: string;
+  /** Public base URL used to build report links; string or read-at-send-time getter. */
+  baseUrl?: BaseUrlSource;
   /**
    * Builds the share URL for a task (creates a share token on demand).
    * When provided, {{report_url}} points at the read-only share page
@@ -49,11 +50,26 @@ export interface NotificationLogEntry {
 
 const defaultSleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
+/**
+ * Push-safe repository label for notification templates. Notifications leave
+ * for chat / email / gateway where the full repo URL or filesystem path is
+ * unnecessary exposure — `group/firmware.git`, `http://svn/repo/fw` and
+ * `D:\repos\fw` all collapse to their final segment; clean names pass
+ * through unchanged. The full URL stays available to templates that opt in
+ * via the explicit `{{repo_url}}` placeholder.
+ */
+export function repoDisplayName(name: string): string {
+  const trimmed = name.trim().replace(/[\\/]+$/, '');
+  const last = trimmed.split(/[\\/]/).pop() ?? trimmed;
+  const base = last.replace(/\.git$/i, '');
+  return base || trimmed || name;
+}
+
 export class NotificationSender {
   private readonly attempts: number;
   private readonly retryDelaysMs: number[];
   private readonly sleep: (ms: number) => Promise<void>;
-  private readonly baseUrl: string;
+  private readonly baseUrl: () => string;
   private readonly shareUrlFor?: (taskId: number) => string | null;
 
   constructor(
@@ -68,7 +84,13 @@ export class NotificationSender {
     this.attempts = Math.max(1, options.attempts ?? 3);
     this.retryDelaysMs = options.retryDelaysMs ?? [500, 1500];
     this.sleep = options.sleep ?? defaultSleep;
-    this.baseUrl = (options.baseUrl ?? 'http://localhost:3000').replace(/\/+$/, '');
+    // Getter form re-resolves on every link build so admin-side base-url
+    // saves take effect without a restart.
+    const raw = options.baseUrl;
+    this.baseUrl =
+      typeof raw === 'function'
+        ? () => raw().replace(/\/+$/, '')
+        : () => (raw ?? 'http://localhost:3000').replace(/\/+$/, '');
     this.shareUrlFor = options.shareUrlFor;
   }
 
@@ -150,7 +172,7 @@ export class NotificationSender {
     const channels = this.channels.enabledChannels();
     if (channels.length === 0) return;
 
-    const approvalUrl = `${this.baseUrl}/admin/users?tab=registrations`;
+    const approvalUrl = `${this.baseUrl()}/admin/users?tab=registrations`;
     const admins = this.resolveAdminRecipients();
     const subject = `【代码评审平台】新账号注册申请：${req.displayName}（${req.username}）`;
     const lines = [
@@ -206,7 +228,7 @@ export class NotificationSender {
       const commitAuthor = task.author ?? '未知';
       const reason = task.error ? `评审失败${retryNote}：${task.error}` : `评审失败${retryNote}`;
       return {
-        repo: repo?.name ?? `repo#${task.repoId}`,
+        repo: repoDisplayName(repo?.name ?? `repo#${task.repoId}`),
         repo_url: repo?.url ?? '',
         node: task.node,
         // Failure alerts route to admins rather than the commit developer.
@@ -216,14 +238,14 @@ export class NotificationSender {
         status: statusLabel(task.status),
         summary: `【管理员排查】上库人：${commitAuthor}；${reason}`,
         // Link admins directly to the console task detail page to inspect logs.
-        report_url: `${this.baseUrl}/tasks/${task.id}`,
+        report_url: `${this.baseUrl()}/tasks/${task.id}`,
       };
     }
 
     const report = this.reports.get(task.id);
     const summary = report?.summary ?? '评审完成（无报告摘要）';
     return {
-      repo: repo?.name ?? `repo#${task.repoId}`,
+      repo: repoDisplayName(repo?.name ?? `repo#${task.repoId}`),
       repo_url: repo?.url ?? '',
       node: task.node,
       author: task.author ?? '未知',
@@ -234,7 +256,7 @@ export class NotificationSender {
       // Prefer the share link: recipients get a read-only report page that
       // needs no login. Fallback = console URL (e.g. share table missing).
       report_url:
-        this.shareUrlFor?.(task.id) ?? `${this.baseUrl}/tasks/${task.id}`,
+        this.shareUrlFor?.(task.id) ?? `${this.baseUrl()}/tasks/${task.id}`,
     };
   }
 
