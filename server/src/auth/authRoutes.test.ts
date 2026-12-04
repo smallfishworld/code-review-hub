@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { randomBytes } from 'node:crypto';
 import { join } from 'node:path';
@@ -11,7 +11,8 @@ import {
   INITIAL_ADMIN_PASSWORD_FILE,
   hashPassword,
   verifyPasswordHash,
-  type InitialAdminCredentials,
+  InitialAdminSetupError,
+  type InitialAdminSetup,
 } from './authenticator.js';
 import type Database from 'better-sqlite3';
 
@@ -22,7 +23,8 @@ const NEW_PASS = `New${randomBytes(4).toString('hex')}4`;
 let dir: string;
 let db: Database.Database;
 let app: Fastify.FastifyInstance;
-let initialAdmin: InitialAdminCredentials | null = null;
+let initialAdmin: InitialAdminSetup | null = null;
+let initialPassword: string;
 let notifiedRegs: string[] = [];
 
 async function buildApp(loginRequired = true): Promise<Fastify.FastifyInstance> {
@@ -34,6 +36,9 @@ async function buildApp(loginRequired = true): Promise<Fastify.FastifyInstance> 
     onRegistrationSubmitted: (r) => notifiedRegs.push(r.username),
   });
   initialAdmin = routes.initialAdmin;
+  initialPassword = initialAdmin?.filePath
+    ? /^初始密码：(.+)$/m.exec(readFileSync(initialAdmin.filePath, 'utf8'))?.[1] ?? ''
+    : '';
   routes.register(instance);
   // Representative protected business routes for permission matrix checks
   instance.get('/api/repos', async () => []);
@@ -61,7 +66,7 @@ const login = (username: string, password: string) =>
   app.inject({ method: 'POST', url: '/api/auth/login', payload: { username, password } });
 
 const loginAdmin = async (): Promise<string> => {
-  const res = await login(ADMIN_USERNAME, initialAdmin!.password);
+  const res = await login(ADMIN_USERNAME, initialPassword);
   expect(res.statusCode).toBe(200);
   const { token } = res.json() as { token: string };
   // Complete forced initial password change so admin can call protected APIs
@@ -69,7 +74,7 @@ const loginAdmin = async (): Promise<string> => {
     method: 'POST',
     url: '/api/me/password',
     headers: { authorization: `Bearer ${token}` },
-    payload: { currentPassword: initialAdmin!.password, password: NEW_PASS },
+    payload: { currentPassword: initialPassword, password: NEW_PASS },
   });
   expect(ch.statusCode).toBe(200);
   return token;
@@ -88,17 +93,19 @@ describe('RBAC auth & permission system', () => {
   it('auto-creates initial admin with random password file and deletes file after password change', async () => {
     expect(initialAdmin).not.toBeNull();
     expect(initialAdmin!.username).toBe('admin');
-    expect(initialAdmin!.password.length).toBeGreaterThanOrEqual(8);
+    expect(initialPassword.length).toBeGreaterThanOrEqual(8);
 
     const pwdFile = join(dir, INITIAL_ADMIN_PASSWORD_FILE);
     expect(existsSync(pwdFile)).toBe(true);
-    expect(readFileSync(pwdFile, 'utf8')).toContain(initialAdmin!.password);
+    expect(initialAdmin!.filePath).toBe(pwdFile);
+    expect(initialAdmin).not.toHaveProperty('password');
+    if (process.platform !== 'win32') expect(statSync(pwdFile).mode & 0o777).toBe(0o600);
 
     // Unauthenticated access returns 401
     expect((await app.inject({ method: 'GET', url: '/api/repos' })).statusCode).toBe(401);
 
     // Login with initial password succeeds and flags mustChangePassword
-    const loginRes = await login('admin', initialAdmin!.password);
+    const loginRes = await login('admin', initialPassword);
     expect(loginRes.statusCode).toBe(200);
     const { token, user } = loginRes.json() as {
       token: string;
@@ -108,7 +115,7 @@ describe('RBAC auth & permission system', () => {
     expect(user.mustChangePassword).toBe(true);
 
     // Second login creates another session to verify revocation on password change
-    const otherToken = ((await login('admin', initialAdmin!.password)).json() as { token: string }).token;
+    const otherToken = ((await login('admin', initialPassword)).json() as { token: string }).token;
 
     // Backend enforces mustChangePassword before allowing business/admin routes
     const blocked = await app.inject({
@@ -124,7 +131,7 @@ describe('RBAC auth & permission system', () => {
       method: 'POST',
       url: '/api/me/password',
       headers: { authorization: `Bearer ${token}` },
-      payload: { currentPassword: initialAdmin!.password, password: NEW_PASS },
+      payload: { currentPassword: initialPassword, password: NEW_PASS },
     });
     expect(chPwd.statusCode).toBe(200);
     expect(existsSync(pwdFile)).toBe(false);
@@ -140,6 +147,35 @@ describe('RBAC auth & permission system', () => {
     // Subsequent startup on same DB does not recreate initialAdmin
     const second = buildAuthRoutes(db, { loginRequired: true, dataDir: dir });
     expect(second.initialAdmin).toBeNull();
+  });
+
+  it('rolls back if the generated password cannot be saved, allowing a safe retry', async () => {
+    const blockedDir = join(dir, 'blocked');
+    mkdirSync(join(blockedDir, INITIAL_ADMIN_PASSWORD_FILE), { recursive: true });
+    const freshDb = openDatabase({ dataDir: join(dir, 'fresh-db') });
+    try {
+      expect(() => buildAuthRoutes(freshDb, { dataDir: blockedDir })).toThrow(InitialAdminSetupError);
+      expect(freshDb.prepare('SELECT 1 FROM user LIMIT 1').get()).toBeUndefined();
+      expect(readdirSync(blockedDir)).toEqual([INITIAL_ADMIN_PASSWORD_FILE]);
+
+      const retry = buildAuthRoutes(freshDb, { dataDir: blockedDir, initialAdminPassword: DEV_PASS });
+      expect(retry.initialAdmin).toEqual({ username: ADMIN_USERNAME, filePath: null });
+      const retryApp = Fastify();
+      retry.register(retryApp);
+      try {
+        const res = await retryApp.inject({
+          method: 'POST',
+          url: '/api/auth/login',
+          payload: { username: ADMIN_USERNAME, password: DEV_PASS },
+        });
+        expect(res.statusCode).toBe(200);
+        expect(res.json().user.mustChangePassword).toBe(true);
+      } finally {
+        await retryApp.close();
+      }
+    } finally {
+      freshDb.close();
+    }
   });
 
   it('enforces role permissions, super-admin promotion, disable revocation, and lockout', async () => {

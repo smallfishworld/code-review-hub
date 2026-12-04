@@ -82,9 +82,8 @@ describe('settings routes (functional)', () => {
 describe('settings routes (guard)', () => {
   it('requires a session and permits user-managers end-to-end', async () => {
     const app = Fastify();
-    const auth = buildAuthRoutes(db, { loginRequired: true });
+    const auth = buildAuthRoutes(db, { loginRequired: true, initialAdminPassword: 'AdminPass123!' });
     auth.register(app);
-    auth.auth.bootstrapAdminForTest('admin', 'AdminPass123!');
     buildSettingsRoutes(db, settings).register(app);
     await app.ready();
 

@@ -23,6 +23,7 @@ import { buildProviderRoutes } from './providers/providerRoutes.js';
 import { buildNotificationRoutes } from './notifications/notificationRoutes.js';
 import { buildShareRoutes } from './share/shareRoutes.js';
 import { buildAuthRoutes } from './auth/authRoutes.js';
+import { InitialAdminSetupError } from './auth/authenticator.js';
 import { SettingsService } from './settings/settingsService.js';
 import { buildSettingsRoutes } from './settings/settingsRoutes.js';
 import { LogService } from './logs/logService.js';
@@ -127,19 +128,17 @@ async function main() {
   authRoutes.register(app);
 
   if (authRequired && authRoutes.initialAdmin) {
-    const { username, password, filePath } = authRoutes.initialAdmin;
+    const { username, filePath } = authRoutes.initialAdmin;
     const loginUrl = `${(process.env.PUBLIC_BASE_URL ?? browserUrl(host, port)).replace(/\/+$/, '')}/login`;
-    logs.info(
-      'server',
-      `首次启动已自动创建超级管理员账号：用户名 ${username}，初始密码 ${password}${filePath ? `（已保存至 ${filePath}，修改密码后自动删除）` : ''}`
-    );
+    logs.info('server', `首次启动已自动创建超级管理员账号：用户名 ${username}，首次登录须修改密码。`);
     console.log('\n------------------------------------------------------------');
     console.log('  首次启动已自动创建超级管理员账号，请登录并尽快修改密码：');
     console.log(`    登录地址：${loginUrl}`);
     console.log(`    用户名：  ${username}`);
-    console.log(`    初始密码：${password}`);
     if (filePath) {
       console.log(`    密码文件：${filePath}（修改密码后自动删除）`);
+    } else {
+      console.log('    请使用部署时通过 INIT_ADMIN_PASSWORD 设置的密码。');
     }
     console.log('------------------------------------------------------------\n');
   }
@@ -241,6 +240,7 @@ async function main() {
 }
 
 main().catch((err) => {
+  if (err instanceof InitialAdminSetupError) console.error(err.message);
   app.log.error(err);
   process.exit(1);
 });

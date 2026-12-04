@@ -1,5 +1,5 @@
 import { createHash, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
-import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type Database from 'better-sqlite3';
 import { ALL_PERMISSIONS, parsePermissionsJson, type Permission } from './permissions.js';
@@ -258,9 +258,10 @@ export class AuditLogger {
 
 export const INITIAL_ADMIN_PASSWORD_FILE = 'initial-admin-password.txt';
 
-export interface InitialAdminCredentials {
+export class InitialAdminSetupError extends Error {}
+
+export interface InitialAdminSetup {
   username: string;
-  password: string;
   filePath: string | null;
 }
 
@@ -279,7 +280,7 @@ function generateInitialPassword(): string {
 
 export class AuthService {
   private readonly dataDir: string | null;
-  readonly initialAdmin: InitialAdminCredentials | null;
+  readonly initialAdmin: InitialAdminSetup | null;
 
   constructor(
     private readonly db: Database.Database,
@@ -300,13 +301,13 @@ export class AuthService {
   }
 
   /**
-   * First-run bootstrap: automatically create `admin` with a random initial
-   * password (must be changed on first login) and write it to
-   * `<dataDir>/initial-admin-password.txt` (deleted once password is changed).
+   * The operator supplies the password or retrieves a generated one from the
+   * local file. Never return the password to the caller for display.
    */
-  private ensureInitialAdmin(explicitPassword?: string): InitialAdminCredentials | null {
+  private ensureInitialAdmin(explicitPassword?: string): InitialAdminSetup | null {
     if (this.isInitialized()) return null;
-    const password = explicitPassword?.trim() || generateInitialPassword();
+    const configured = explicitPassword?.trim();
+    const password = configured || generateInitialPassword();
     validateNewPassword(password);
     const hash = hashPassword(password);
 
@@ -322,42 +323,53 @@ export class AuthService {
            VALUES (?, '超级管理员', ?, ?, 1, 'active', 1)`
         )
         .run(ADMIN_USERNAME, hash, superRole?.id ?? null);
-      return Number(info.lastInsertRowid);
+      // Roll back the admin row if the generated password cannot be delivered.
+      const filePath = configured ? null : this.writeInitialPassword(password);
+      return { userId: Number(info.lastInsertRowid), filePath };
     });
 
-    const userId = tx.immediate();
-    if (userId === null) return null;
-
-    let filePath: string | null = null;
-    if (this.dataDir) {
-      try {
-        mkdirSync(this.dataDir, { recursive: true });
-        filePath = join(this.dataDir, INITIAL_ADMIN_PASSWORD_FILE);
-        writeFileSync(
-          filePath,
-          [
-            'Code Review Hub 首次启动初始超级管理员账号',
-            `用户名：${ADMIN_USERNAME}`,
-            `初始密码：${password}`,
-            '（请登录后尽快修改密码，修改完成后本文件将自动删除）',
-            '',
-          ].join('\n'),
-          { encoding: 'utf8', mode: 0o600 }
-        );
-      } catch {
-        filePath = null;
-      }
-    }
+    const initial = tx.immediate();
+    if (!initial) return null;
 
     this.audit.log({
-      userId,
+      userId: initial.userId,
       username: ADMIN_USERNAME,
       action: 'system.init_admin',
       target: ADMIN_USERNAME,
       detail: '首次启动自动创建初始超级管理员账号',
     });
 
-    return { username: ADMIN_USERNAME, password, filePath };
+    return { username: ADMIN_USERNAME, filePath: initial.filePath };
+  }
+
+  private writeInitialPassword(password: string): string {
+    const recovery = '请确认 DATA_DIR 可写，然后重启；也可通过 INIT_ADMIN_PASSWORD 提供初始密码。';
+    if (!this.dataDir) throw new InitialAdminSetupError(recovery);
+    const filePath = join(this.dataDir, INITIAL_ADMIN_PASSWORD_FILE);
+    const temp = `${filePath}.${randomBytes(8).toString('hex')}.tmp`;
+    try {
+      mkdirSync(this.dataDir, { recursive: true });
+      writeFileSync(
+        temp,
+        [
+          'Code Review Hub 首次启动初始超级管理员账号',
+          `用户名：${ADMIN_USERNAME}`,
+          `初始密码：${password}`,
+          '（请登录后尽快修改密码，修改完成后本文件将自动删除）',
+          '',
+        ].join('\n'),
+        { encoding: 'utf8', mode: 0o600, flag: 'wx' }
+      );
+      renameSync(temp, filePath);
+      return filePath;
+    } catch {
+      try {
+        rmSync(temp, { force: true });
+      } catch {
+        // Do not expose the write error or replace the safe recovery message.
+      }
+      throw new InitialAdminSetupError(`无法写入 ${INITIAL_ADMIN_PASSWORD_FILE}。${recovery}`);
+    }
   }
 
   getUserById(id: number): AuthUser | null {

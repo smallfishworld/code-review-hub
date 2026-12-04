@@ -20,7 +20,7 @@ An automated AI code review platform built on [`ocr`](https://github.com/smallfi
 
 Pick a repository you use and verify the full end-to-end flow: **Push code → Auto-trigger AI review → Receive report link**. Below uses email as an example. First start the service following Section 2, and prepare a test repo, LLM API credentials, and an SMTP account.
 
-1. **Add a repository and configure an LLM Provider.** On first visit, open **Settings** to set an admin password and sign in. In **Repositories**, add a repo: for **SVN**, enter the monitored path URL (e.g. `.../trunk`); for **Git**, enter the remote URL and monitored branch (e.g. `main`). In **LLM Providers**, configure API Base URL, Model, Protocol, and API Key, test connectivity, and click **Set Default**.
+1. **Add a repository and configure an LLM Provider.** On first visit, sign in as `admin` using the initial password from Section 3, then change it when prompted. In **Repositories**, add a repo: for **SVN**, enter the monitored path URL (e.g. `.../trunk`); for **Git**, enter the remote URL and monitored branch (e.g. `main`). In **LLM Providers**, configure API Base URL, Model, Protocol, and API Key, test connectivity, and click **Set Default**.
 2. **Configure notifications.** In **Notifications**, add and enable an email channel with SMTP details and test recipients, save, and click **Send Test**. Note that trigger rules are global—matching completions notify all enabled channels. If recipients open reports from other hosts, set `PUBLIC_BASE_URL` to an externally reachable address when starting the service; alternatively configure it in **Settings → Public Base URL** (the console setting takes precedence over the env var and applies immediately, no restart — LAN IPv4 addresses can be detected with one click).
 3. **Enable monitoring and push a test commit.** In **Monitor Rules**, select the repo, set Poll Interval to `30` seconds and Initial Backtrack Nodes to `0`. Optionally configure Author Whitelist and Path Prefixes: **SVN** uses the committer username; **Git** uses the commit author name (`git log -1 --format=%an`), not the GitHub username. When both are set, commits must match both (AND). Enable the rule, wait one poll cycle to establish the baseline, then commit to the monitored SVN path or push to the monitored Git branch.
 4. **Verify report and email.** Find the task in **Tasks & Reports** by SVN revision (e.g. `r123`) or Git commit SHA. Once succeeded, confirm the test inbox received the email and open the report link. If no task was created, check monitor logs; if the task succeeded without email, check notification logs.
@@ -182,8 +182,8 @@ Back up by copying `DATA_DIR` as a whole (`keys/secret.key` and `app.db` must be
 
 ## 3. Initial Setup
 
-1. Open the console. Before an admin password is set, the console is in bootstrap mode.
-2. Go to **Settings** and set an admin password (at least 6 characters). Once set, all `/api/*` endpoints require authentication (except `/api/health` and `/api/auth/*`).
+1. After the first start, sign in as `admin` using the initial password in `DATA_DIR/initial-admin-password.txt` on the server. If you supplied `INIT_ADMIN_PASSWORD` in the deployment environment, use that password instead; no password file is created. The password is not printed to the terminal or written to runtime logs.
+2. Change the password when prompted (at least 8 characters, including letters and digits). The initial password stops working, and the generated file is removed. If the initial password file cannot be written, fix the data directory permissions and restart, or securely supply `INIT_ADMIN_PASSWORD` in the deployment environment.
 3. Configure in order:
    - **Repositories**: Add SVN or Git repositories (connectivity is verified via `svn info` / `git ls-remote` before saving).
    - **LLM Providers**: Add API Base URL / Model / Protocol / Key, test connectivity, and set as default.
@@ -196,7 +196,7 @@ Back up by copying `DATA_DIR` as a whole (`keys/secret.key` and `app.db` must be
 
 ### 3.1 Auth Extension Point
 
-Authentication uses bcrypt-hashed admin passwords with in-memory session tokens (`server/src/auth/authenticator.ts`). To integrate OA/LDAP/SSO, implement the `Authenticator` interface and inject it into `buildAuthRoutes(db, { loginRequired })` without modifying business routes.
+The platform uses username and password sign-in with role-based permissions. Passwords are hashed with scrypt and sessions are stored in SQLite. See `server/src/auth/authRoutes.ts` for the authentication routes.
 
 ---
 
