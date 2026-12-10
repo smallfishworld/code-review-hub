@@ -5,6 +5,18 @@ When preparing a new release, add a `## [X.Y.Z] - YYYY-MM-DD` section with `### 
 
 ---
 
+## [0.1.1] - 2026-12-10
+
+### English
+
+- Added Web App Manifest (`manifest.webmanifest`), standard PWA icons (`192x192`, `512x512`, `maskable`, and `apple-touch-icon`), and light/dark `theme-color` metadata so the web console can be installed as a standalone desktop app in Chrome.
+- Kept first-run administrator bootstrap credentials out of server runtime logs (`#6`).
+
+### 简体中文
+
+- 新增 Web App Manifest（`manifest.webmanifest`）、标准尺寸应用图标（`192×192`、`512×512`、`maskable` 及 `apple-touch-icon`）与浅/深色 `theme-color` 配置，支持在 Chrome 中将 Web 控制台安装为独立桌面应用。
+- 修复首次启动管理员初始凭据输出到运行日志的安全问题（`#6`）。
+
 ## [0.1.0] - 2026-12-03
 
 ### English
