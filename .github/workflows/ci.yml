@@ -17,7 +17,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-26.04, macos-26, windows-2022]
+        # Match the Apple Silicon runner used by the release workflow.
+        os: [ubuntu-26.04, macos-15, windows-2022]
 
     steps:
       - name: Checkout repository
