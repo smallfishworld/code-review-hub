@@ -34,7 +34,7 @@ Pick a repository you use and verify the full end-to-end flow: **Push code → A
 | Dependency | Version | Notes |
 | --- | --- | --- |
 | Node.js | 22.13+ (22.x), 24.x, or 26+ (CI: 22.23.5) | Backend runtime and frontend build |
-| `ocr` | **>= 1.12.13** (`1.13.8-svn.1` recommended) | Review executor; `< 1.12.13` only supports SVN working-copy mode; **`< 1.13` automatically skips MCP & project memory injection** (reviews still run, degradation is recorded on the task) |
+| `ocr` | **>= 1.12.13** (`1.14.5-svn.2` recommended) | Review executor; `< 1.12.13` only supports SVN working-copy mode; **`< 1.13` automatically skips MCP & project memory injection** (reviews still run, degradation is recorded on the task) |
 | `svn` | **>= 1.9** (1.14.x recommended) | Required only for SVN repos (`ocr` uses `svn info --show-item`) |
 | `git` | >= 2.20 | Required only for Git repos |
 
@@ -43,8 +43,8 @@ Pick a repository you use and verify the full end-to-end flow: **Push code → A
 ### Install `ocr`
 
 ```bash
-npm install -g @smallfishworld/open-code-review-svn@1.13.8-svn.1
-ocr --version    # Expected: open-code-review v1.13.8-svn.1 ...
+npm install -g @smallfishworld/open-code-review-svn@1.14.5-svn.2
+ocr --version    # Expected: open-code-review v1.14.5-svn.2 ...
 ```
 
 Configure LLM credentials for `ocr` via either method:
@@ -87,7 +87,7 @@ Download the pre-built self-contained archive for your platform from [GitHub Rel
 
 ```bash
 sudo apt update && sudo apt install -y subversion git
-npm install -g @smallfishworld/open-code-review-svn@1.13.8-svn.1
+npm install -g @smallfishworld/open-code-review-svn@1.14.5-svn.2
 
 cd /opt/code-review-hub
 npm ci --include=optional
@@ -105,7 +105,7 @@ Open `http://<server-host>:3000` in your browser.
 winget install OpenJS.NodeJS.LTS
 winget install Git.Git
 # Install Apache Subversion 1.14.x and add bin/ to PATH if using SVN
-npm install -g @smallfishworld/open-code-review-svn@1.13.8-svn.1
+npm install -g @smallfishworld/open-code-review-svn@1.14.5-svn.2
 
 cd D:\code\code-review-hub
 npm ci --include=optional
@@ -121,7 +121,7 @@ Open `http://127.0.0.1:3000`.
 
 ```bash
 brew install node subversion
-npm install -g @smallfishworld/open-code-review-svn@1.13.8-svn.1
+npm install -g @smallfishworld/open-code-review-svn@1.14.5-svn.2
 
 cd /opt/code-review-hub
 npm ci --include=optional
@@ -328,7 +328,7 @@ scripts/                # Packaging (win/mac/linux), bilingual release notes, sm
 
 | Symptom | Resolution |
 | --- | --- |
-| Startup log shows `ocr [MISSING]` | Run `npm i -g @smallfishworld/open-code-review-svn@1.13.8-svn.1` and verify `ocr --version` |
+| Startup log shows `ocr [MISSING]` | Run `npm i -g @smallfishworld/open-code-review-svn@1.14.5-svn.2` and verify `ocr --version` |
 | Startup log shows `ocr [BROKEN]` version too low | Upgrade `ocr` to `>= 1.12.13` (`>= 1.13` for MCP & memory injection) |
 | `svn [BROKEN]` or `"is not a git repository or SVN working copy"` | Ensure `svn --version` is `>= 1.9` (`--show-item` support) |
 | Task fails with `LLM completion error` | Verify API Base URL, Model, and Key in **LLM Providers** using **Test Connection** |

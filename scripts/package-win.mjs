@@ -143,7 +143,7 @@ const ocrExe = findOcrExe();
 if (!ocrExe) {
   fail(
     'opencodereview.exe not found. Install it first:\n' +
-      '  npm install -g @smallfishworld/open-code-review-svn@1.13.8-svn.1'
+      '  npm install -g @smallfishworld/open-code-review-svn@1.14.5-svn.2'
   );
 }
 log(`ocr binary: ${ocrExe}`);
@@ -271,7 +271,7 @@ const readme = `# 代码评审平台（Windows 免安装包 v${pkgVersion}）
 | \`server/\` | 平台服务端（已编译） |
 | \`web/dist/\` | Web 控制台（由服务端直接托管） |
 | \`node_modules/\` | 生产依赖（已裁剪为 win32-x64） |
-| \`vendor/ocr/ocr.exe\` | ocr 评审 CLI（open-code-review v1.13.8-svn.1） |
+| \`vendor/ocr/ocr.exe\` | ocr 评审 CLI（open-code-review v1.14.5-svn.2） |
 | \`node_modules/@colbymchenry/\` | 内置 CodeGraph MCP 与本地索引运行时 |
 | \`vendor/svn/bin/\` | 便携版 SVN 1.14.5${WITH_SVN ? '' : '（本包未内置，需自行安装 SVN >= 1.9 并加入 PATH）'} |
 | \`data/\` | 首次启动自动创建：数据库、密钥、工作副本、报告 |

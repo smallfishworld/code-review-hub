@@ -34,7 +34,7 @@
 | 依赖 | 版本要求 | 说明 |
 | --- | --- | --- |
 | Node.js | 22.13+（22.x）、24.x 或 26+（CI 使用 22.23.5） | 服务与前端构建 |
-| `ocr` | **>= 1.12.13**（推荐最新 `1.13.8-svn.1`） | 评审执行器；低于 1.12.13 的版本只支持 SVN 工作副本模式；**< 1.13 时 MCP 注入与项目记忆注入自动降级跳过**（评审照常执行，任务记录标注降级原因） |
+| `ocr` | **>= 1.12.13**（推荐最新 `1.14.5-svn.2`） | 评审执行器；低于 1.12.13 的版本只支持 SVN 工作副本模式；**< 1.13 时 MCP 注入与项目记忆注入自动降级跳过**（评审照常执行，任务记录标注降级原因） |
 | `svn` | **>= 1.9**（推荐 1.14.x） | 仅监控/评审 SVN 仓库时需要；`ocr` 用 `svn info --show-item` 探测工作副本 |
 | `git` | 任意较新版本（>= 2.20） | 仅监控/评审 Git 仓库时需要 |
 
@@ -43,8 +43,8 @@
 ### 安装 `ocr`
 
 ```bash
-npm install -g @smallfishworld/open-code-review-svn@1.13.8-svn.1
-ocr --version    # 期望输出 open-code-review v1.13.8-svn.1 ...
+npm install -g @smallfishworld/open-code-review-svn@1.14.5-svn.2
+ocr --version    # 期望输出 open-code-review v1.14.5-svn.2 ...
 ```
 
 `ocr` 自身需要 LLM 配置，两种方式任选其一：
@@ -79,7 +79,7 @@ macOS 使用 Homebrew：`brew install subversion`。
 # 1) 安装依赖（以 Debian/Ubuntu 为例）
 sudo apt update && sudo apt install -y subversion git
 node -v                      # 需 >= 20
-npm install -g @smallfishworld/open-code-review-svn@1.13.8-svn.1
+npm install -g @smallfishworld/open-code-review-svn@1.14.5-svn.2
 
 # 2) 获取代码并安装依赖
 cd /opt/code-review-hub
@@ -102,7 +102,7 @@ PORT=3000 DATA_DIR=/var/lib/code-review-hub npm start
 winget install OpenJS.NodeJS.LTS
 winget install Git.Git
 # SVN：安装 Apache Subversion 1.14.x 并把 bin 加入 PATH（见上）
-npm install -g @smallfishworld/open-code-review-svn@1.13.8-svn.1
+npm install -g @smallfishworld/open-code-review-svn@1.14.5-svn.2
 
 # 2) 获取代码并安装依赖
 cd D:\code\code-review-hub
@@ -125,7 +125,7 @@ $env:PORT="3000"; $env:DATA_DIR="D:\code\code-review-hub\data"; npm start
 ```bash
 # 1) 安装依赖
 brew install node subversion     # 或从 nodejs.org 安装 Node 22 LTS（>= 22.13）
-npm install -g @smallfishworld/open-code-review-svn@1.13.8-svn.1
+npm install -g @smallfishworld/open-code-review-svn@1.14.5-svn.2
 
 # 2) 获取代码并安装依赖
 cd /opt/code-review-hub
@@ -439,7 +439,7 @@ openspec/               # 规格驱动开发：specs/ 主规格 + changes/ 历�
 
 | 现象 | 处理 |
 | --- | --- |
-| 启动日志显示 `ocr [MISSING]` | `npm i -g @smallfishworld/open-code-review-svn@1.13.8-svn.1`，确认 `ocr --version` 可用 |
+| 启动日志显示 `ocr [MISSING]` | `npm i -g @smallfishworld/open-code-review-svn@1.14.5-svn.2`，确认 `ocr --version` 可用 |
 | 启动日志显示 `ocr [BROKEN] 版本过低` | 升级到 >= 1.12.13 |
 | 任务详情显示引擎降级（跳过 MCP / 记忆注入） | ocr < 1.13，升级后自动恢复注入 |
 | `svn [BROKEN]` 或评审报 "is not a git repository or SVN working copy" | `svn --version` 需 >= 1.9（`--show-item` 支持）；Windows 上确认 PATH 中的 svn 不是 TortoiseSVN 的旧版本 |
