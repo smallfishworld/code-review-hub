@@ -79,13 +79,34 @@ export async function prepareReviewCodeGraph(
   if (db && !db.isFile()) throw new Error('CodeGraph 索引文件无效');
   const args = db ? ['sync', '--quiet', root] : ['init', '--yes', '--local-only', root];
   const cli = codeGraphCommand(args);
-  await run(cli.command, cli.args, {
-    cwd: root,
-    env: codeGraphEnv(indexName),
-    signal,
-    timeout: 120_000,
-    killSignal: 'SIGKILL',
-    windowsHide: true,
-  });
+  // Large C trees (tens of thousands of files) take far longer than 2 minutes
+  // to index on first run; a short timeout made every task degrade to
+  // "CodeGraph 索引未就绪" and lose code-graph retrieval.
+  try {
+    await run(cli.command, cli.args, {
+      cwd: root,
+      env: codeGraphEnv(indexName),
+      signal,
+      timeout: 600_000,
+      killSignal: 'SIGKILL',
+      windowsHide: true,
+    });
+  } catch (err) {
+    // execFile's message alone ("Command failed: …") hides WHY: a timeout
+    // surfaces as killed=true, a real failure as stderr. Surface both so the
+    // task log tells an operator which one it was.
+    const e = err as NodeJS.ErrnoException & {
+      stderr?: string | Buffer;
+      killed?: boolean;
+      signal?: string;
+      timedOut?: boolean;
+    };
+    const stderr = (typeof e.stderr === 'string' ? e.stderr : e.stderr?.toString('utf8') ?? '').trim();
+    const detail = [
+      e.timedOut || e.killed ? `超时/被终止 (signal=${e.signal ?? 'none'})` : '',
+      stderr ? stderr.split('\n').slice(-5).join(' | ') : '',
+    ].filter(Boolean).join(' — ');
+    throw new Error(`CodeGraph ${args[0]} 失败: ${detail || e.message}`, { cause: err });
+  }
   return [root, indexName];
 }

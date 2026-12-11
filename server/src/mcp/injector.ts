@@ -71,7 +71,7 @@ export function collectEffectiveServers(
 
 /**
  * Build the ocr config.json `mcp_servers` section. Verified against the real
- * ocr 1.13.8-svn.1 Go struct: `mcp_servers.<name>.env` is []string (each entry
+ * ocr 1.14.5-svn.2 Go struct: `mcp_servers.<name>.env` is []string (each entry
  * "KEY=VALUE") — NOT an object; args is a plain string array.
  * Empty map when there is nothing to inject — the caller then writes the
  * provider-only config.
@@ -147,8 +147,14 @@ export function bridgeScriptPath(importerUrl = import.meta.url): string {
  * (flipping it off disables auto-attach). Called once at platform startup.
  */
 export function ensureBuiltinMemoryQuery(db: Database.Database): void {
+  // Use the running runtime's absolute path, not bare `node`: the packaged
+  // app ships a private node.exe that is not on PATH, and Go 1.19+ os/exec
+  // refuses to resolve a relative executable found in the cwd — ocr's MCP
+  // client then fails every task with `exec: "node": cannot run executable
+  // found relative to current directory`. Same rationale as
+  // ensureBuiltinCodeGraph above.
   const config = JSON.stringify({
-    command: 'node',
+    command: process.execPath,
     args: [bridgeScriptPath()],
     env: {},
   });

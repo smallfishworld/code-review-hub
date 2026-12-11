@@ -170,7 +170,9 @@ describe('builtin memory.query server', () => {
       .all(BUILTIN_MEMORY_QUERY) as { id: number; config: string }[];
     expect(rows).toHaveLength(1);
     const cfg = JSON.parse(rows[0].config) as { command: string; args: string[] };
-    expect(cfg.command).toBe('node');
+    // Absolute runtime path, not bare `node`: the packaged app's private
+    // node.exe is not on PATH and Go's os/exec rejects cwd-relative binaries.
+    expect(cfg.command).toBe(process.execPath);
     expect(cfg.args[0]).toBe(bridgeScriptPath());
     expect(bridgeScriptPath()).toContain('memory-mcp-bridge');
 
@@ -192,7 +194,7 @@ describe('builtin memory.query server', () => {
     const servers = collectEffectiveServers(db, 1);
     const mapped = buildOcrMcpServers(servers, { dataDir: '/tmp/crp-e2e/data', repoId: 7 });
     const builtin = mapped[BUILTIN_MEMORY_QUERY] as { env: string[]; command: string };
-    expect(builtin.command).toBe('node');
+    expect(builtin.command).toBe(process.execPath);
     expect(builtin.env).toEqual(['CRP_DATA_DIR=/tmp/crp-e2e/data', 'CRP_REPO_ID=7']);
     // 用户服务器不受 ctx 影响
     const user = mapped.codegraph as { env: string[] };

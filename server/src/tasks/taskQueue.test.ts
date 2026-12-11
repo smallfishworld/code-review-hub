@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openDatabase } from '../db/database.js';
-import { TaskQueue, type TaskRecord, type TaskSpawnHandler } from './taskQueue.js';
+import { TaskQueue, isRetryableFailure, type TaskRecord, type TaskSpawnHandler } from './taskQueue.js';
 import { setRepoProviderPool } from '../providers/pool.js';
 import type Database from 'better-sqlite3';
 
@@ -356,6 +356,36 @@ describe('TaskQueue lifecycle', () => {
     db.prepare('DELETE FROM repo WHERE id = ?').run(gitRepo);
     expect(q.list({ repoType: 'git' }).total).toBe(0);
     expect(q.list({}).total).toBe(2);
+  });
+
+  it('does not auto-retry environmental failures that a rerun cannot fix', async () => {
+    db.prepare(
+      "INSERT INTO setting (key, value) VALUES ('review_auto_retries', '2') ON CONFLICT(key) DO UPDATE SET value = '2'"
+    ).run();
+    const repoId = seedRepo(db);
+    let attempts = 0;
+    q = new TaskQueue(db, async () => {
+      attempts++;
+      // The #18 failure shape: one unreadable file aborts the whole search.
+      return { exitCode: 1, error: 'Error: review incomplete: 14 of 22 selected item(s) failed' };
+    }, 1);
+
+    const t = q.enqueue(repoId, 'r-incomplete', 'manual', 'dev-a');
+    await q.idle();
+    expect(attempts).toBe(1); // no pointless rerun
+    expect(q.get(t.id).status).toBe('failed');
+    expect(q.get(t.id).error).toContain('review incomplete');
+  });
+
+  it('classifies retryable vs environmental failures', () => {
+    expect(isRetryableFailure('Error: review incomplete: 3 of 9 failed', 1)).toBe(false);
+    expect(isRetryableFailure('read SVN revision file "a.h": svn cat -r 1: exit status 1', 1)).toBe(false);
+    expect(isRetryableFailure('SVN 服务器访问超时（网络问题，非凭据问题）', 1)).toBe(false);
+    expect(isRetryableFailure('工作副本准备失败: svn update timed out', -1)).toBe(false);
+    // Transient LLM / network failures still get a retry.
+    expect(isRetryableFailure('LLM call failed: rate limited', 1)).toBe(true);
+    expect(isRetryableFailure('ocr 执行超时被终止（已运行超过 30 分钟）', -1)).toBe(true);
+    expect(isRetryableFailure(null, 1)).toBe(true);
   });
 
   it('auto-retries failed review up to configured count and only emits completed once exhausted', async () => {

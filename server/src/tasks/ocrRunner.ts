@@ -104,6 +104,15 @@ const AGENT_ENV_EXACT = new Set([
 /** Tool-specific families (auth helpers, config overrides) allowed by prefix. */
 const AGENT_ENV_PREFIXES = ['svn_', 'git_', 'ssh_'];
 
+/**
+ * Lines on ocr's stderr that represent a real failure rather than progress.
+ * ocr writes normal tool progress to stderr too; without this filter the
+ * runtime log fills with hundreds of false `error` lines and the actual
+ * failure is impossible to find. Kept deliberately narrow so genuine errors
+ * are never demoted.
+ */
+const OCR_ERROR_LINE_RE = /\b(?:error|failed|failure|fatal|panic|timed out|timeout|denied|unauthorized|refused)\b/i;
+
 /** Build the agent subprocess env: platform env filtered by whitelist + per-task overrides. */
 export function buildAgentEnv(overrides?: Record<string, string>): Record<string, string> {
   const base: Record<string, string> = {};
@@ -270,12 +279,21 @@ export class OcrRunner {
     await gitPrepareCommit(wcDir, auth.url, full, auth, opts);
   }
 
+  /**
+   * Mirror one ocr output chunk into the runtime log. ocr writes its normal
+   * progress (▶/✔ tool calls, "Plan completed", per-file search lines) to
+   * stderr alongside real failures, so a stderr chunk is graded line by line:
+   * only lines that look like an actual error stay at `error`, the rest drop
+   * to `info`. Otherwise hundreds of progress lines bury the real failure.
+   */
   private logOcrOutput(taskId: number, chunk: string, level: 'info' | 'error'): void {
     const logs = this.opts.logs;
     if (!logs) return;
     for (const raw of chunk.split(/\r?\n/)) {
       const line = raw.trim();
-      if (line) logs.log(level, 'ocr', `#${taskId} ${line}`);
+      if (!line) continue;
+      const graded = level === 'error' && !OCR_ERROR_LINE_RE.test(line) ? 'info' : level;
+      logs.log(graded, 'ocr', `#${taskId} ${line}`);
     }
   }
 

@@ -415,12 +415,14 @@ export class TaskQueue extends EventEmitter {
       let finalStatus: TaskStatus = 'failed';
       let error: string | null = null;
       let exitCode: number | null = null;
+      let attempts = 0;
 
       for (let attempt = 0; attempt <= maxRetries; attempt++) {
         if (attempt > 0) {
           if (controller.signal.aborted) break;
           this.logs?.warn('task', `#${task.id} 评审失败，正在进行第 ${attempt}/${maxRetries} 次自动重试`);
         }
+        attempts = attempt + 1;
 
         let result: TaskExecutionResult;
         try {
@@ -462,6 +464,18 @@ export class TaskQueue extends EventEmitter {
         }
 
         if (attempt < maxRetries) {
+          // A retry reruns the whole review against the same repository. When
+          // the failure is environmental (SVN server unreachable, tool reads
+          // failing, review incomplete) the rerun hits the same wall and burns
+          // up to the full task timeout again — #18 did exactly that for ~1h.
+          // Only retry failures that a fresh run can plausibly fix.
+          if (!isRetryableFailure(error, exitCode)) {
+            this.logs?.warn(
+              'task',
+              `#${task.id} 失败原因不可通过重试修复，跳过自动重试: ${error ?? `exit=${exitCode}`}`
+            );
+            break;
+          }
           this.logs?.warn(
             'task',
             `#${task.id} 第 ${attempt + 1} 次尝试失败（${error ?? `exit=${exitCode}`}），准备重试`
@@ -485,7 +499,11 @@ export class TaskQueue extends EventEmitter {
         if (finalStatus === 'succeeded') this.logs?.info('task', `#${task.id} 评审完成`);
         else if (finalStatus === 'cancelled') this.logs?.info('task', `#${task.id} 已取消`);
         else {
-          const retryNote = maxRetries > 0 ? `（已自动重试 ${maxRetries} 次仍失败）` : '';
+          const retryNote = attempts > 1
+            ? `（已自动重试 ${attempts - 1} 次仍失败）`
+            : maxRetries > 0
+              ? '（失败原因不可重试，未自动重试）'
+              : '';
           this.logs?.error('task', `#${task.id} 评审失败${retryNote}: ${error ?? '无错误详情'}`);
         }
         const finalTask = this.get(task.id);
@@ -534,6 +552,22 @@ export class TaskQueue extends EventEmitter {
   private reportError(error: unknown): string {
     return `评审报告保存失败: ${error instanceof Error ? error.message : String(error)}`;
   }
+}
+
+/**
+ * Whether an automatic retry can plausibly succeed. Retries rerun the entire
+ * review against the same repository, so environmental failures (SVN server
+ * unreachable / tool reads failing / an incomplete review caused by them) just
+ * burn another full timeout. Transient LLM or network errors are retryable.
+ */
+export function isRetryableFailure(error: string | null, exitCode: number | null): boolean {
+  if (!error) return exitCode !== 0;
+  // Environment / repository problems: deterministic on rerun.
+  if (/review incomplete/i.test(error)) return false;
+  if (/read SVN revision file|svn cat|svn info url|SVN 服务器访问超时|SVN 凭据/i.test(error)) return false;
+  if (/工作副本准备失败|CodeGraph .*失败|无法启动 ocr|仓库地址协议/i.test(error)) return false;
+  // A timeout may be a one-off slow LLM call; allow one more attempt.
+  return true;
 }
 
 function sleepWithSignal(ms: number, signal: AbortSignal): Promise<void> {
