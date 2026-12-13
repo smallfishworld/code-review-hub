@@ -138,7 +138,7 @@ const ocrBin = findOcrBin();
 if (!ocrBin) {
   fail(
     `opencodereview (linux-${ARCH}) not found. Install it first:\n` +
-      '  npm install -g @smallfishworld/open-code-review-svn@1.14.5-svn.2'
+      '  npm install -g @smallfishworld/open-code-review-svn@1.14.5-svn.1'
   );
 }
 log(`ocr binary: ${ocrBin}`);

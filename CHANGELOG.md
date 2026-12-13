@@ -5,21 +5,21 @@ When preparing a new release, add a `## [X.Y.Z] - YYYY-MM-DD` section with `### 
 
 ---
 
-## [0.2.0] - 2026-12-13
+## [0.2.1] - 2026-12-13
 
 ### English
 
 - Added Pi Agent as a review engine for Git and SVN. Select an engine at the platform, repository, or monitor-rule level and test the selected model's tool calls from the console.
 - Pi supports OpenAI Chat Completions, OpenAI Responses, and Anthropic Messages, including compatible local model servers. Configure the context window, reasoning, and output limit for your model.
 - Pi uses read-only workspace tools and submits structured findings anchored to the patch. Invalid reports are returned for correction, findings on deleted files may omit line numbers, and skipped files stay out of tool results.
-- Improved OCR failure diagnostics and updated the bundled OCR CLI to 1.14.5-svn.2, which speeds up SVN history queries.
+- Improved OCR failure diagnostics and bundled the published OCR CLI version 1.14.5-svn.1 in all portable packages.
 
 ### 简体中文
 
 - 新增 Pi Agent 评审引擎，支持 Git 和 SVN。可在平台、仓库或监控规则层级选择引擎，并在控制台实测所选模型的工具调用。
 - Pi 支持 OpenAI Chat Completions、OpenAI Responses 和 Anthropic Messages，也可连接兼容的本地模型服务。可按模型配置上下文窗口、推理和输出上限。
 - Pi 通过只读工具查看工作副本，并提交定位到补丁的结构化问题。无效报告会整份退回，整文件删除的问题可省略行号，跳过的文件不会出现在工具结果中。
-- 改善 OCR 失败诊断，并将便携包内置的 OCR CLI 升级至 1.14.5-svn.2，加快 SVN 历史查询。
+- 改善 OCR 失败诊断，并在各平台便携包中内置已发布的 OCR CLI 1.14.5-svn.1。
 
 ## [0.1.1] - 2026-12-10
 
