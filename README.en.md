@@ -7,7 +7,7 @@
 An automated AI code review platform built on [`ocr`](https://github.com/smallfishworld/open-code-review-svn) (the SVN fork of `open-code-review`): automatically invokes AI review engines for every commit/revision pushed to **SVN / Git** repositories, supporting manual single-node & range reviews, author/path-filtered automatic monitoring, web report browsing, and email / chat bot notifications.
 
 - **Bilingual Web Console**: Full **English** and **Simplified Chinese** UI with browser language detection and one-click switching
-- **Pluggable Review Engines**: Unified `ReviewEngine` adapter interface (`ocr` as the first adapter), resolved in 3-tier priority: Monitor Rule → Repository → Global Default
+- **Pluggable Review Engines**: Unified `ReviewEngine` adapter interface (OCR and Pi Agent included), resolved in 3-tier priority: Monitor Rule → Repository → Global Default
 - **MCP Server Integration**: Centralized management of MCP servers (`stdio` / `http`) injected into the review engine so review agents can invoke MCP tools (e.g. bundled CodeGraph symbol search), with connectivity testing and per-task call auditing
 - **Project Memory**: Per-repository knowledge distilled across 6 categories (architecture / convention / pitfall / suppression / history / glossary), retrieved and injected before review, LLM-distilled after review, and closed-loop false-positive suppression
 - **Single-Process Deployment**: HTTP API + Web Console + Task Runner + Repository Poller + Notification Dispatcher
@@ -33,8 +33,8 @@ Pick a repository you use and verify the full end-to-end flow: **Push code → A
 
 | Dependency | Version | Notes |
 | --- | --- | --- |
-| Node.js | 22.13+ (22.x), 24.x, or 26+ (CI: 22.23.5) | Backend runtime and frontend build |
-| `ocr` | **>= 1.12.13** (`1.14.5-svn.2` recommended) | Review executor; `< 1.12.13` only supports SVN working-copy mode; **`< 1.13` automatically skips MCP & project memory injection** (reviews still run, degradation is recorded on the task) |
+| Node.js | 22.19+ (22.x), 24.x, or 26+ (CI: 22.23.5) | Backend runtime and frontend build |
+| `ocr` | **>= 1.12.13** (`1.14.5-svn.2` recommended) | Required for OCR reviews only. `< 1.12.13` only supports SVN working-copy mode; **`< 1.13` automatically skips MCP & project memory injection** (reviews still run, degradation is recorded on the task) |
 | `svn` | **>= 1.9** (1.14.x recommended) | Required only for SVN repos (`ocr` uses `svn info --show-item`) |
 | `git` | >= 2.20 | Required only for Git repos |
 
@@ -256,6 +256,26 @@ Example (Markdown webhook):
 - **3-tier resolution**: Monitor Rule → Repository → Global Default. If a resolved engine is disabled or missing, the task fails explicitly without silent fallback.
 - **Version gating**: Probes `ocr --version` before execution; `< 1.13` skips MCP and memory injection cleanly.
 
+#### Try Pi Agent on one repository
+
+1. Configure a tool-capable model and API key in **LLM Providers**. Pi supports OpenAI Chat Completions, OpenAI Responses and Anthropic Messages. It skips Bedrock entries in mixed repository pools and fails explicitly if no supported model is available.
+2. Add **Pi Agent** in **Review Engines**. **Test tool call** sends a synthetic patch to the selected model and may incur a small charge. The test never reads repository files. The SDK ships with the server. No global Pi CLI or user login is needed.
+3. Select Pi for a repository or override it in a monitor rule. Reverting to OCR or inheritance affects future tasks. Queued tasks retain their engine.
+4. Check the task details for turns, tool calls, token usage, changed files and findings.
+
+A dedicated Node process sends the patch, enabled project memory and requested source context to the selected provider. It can inspect the patch, read files, search code, list files and submit a report. It does not load shell tools, MCP or user extensions. The default budget is 20 turns and 900 seconds for the entire task. Git merges use the first parent. Ranges are expanded into single revisions. Patches are split at file and hunk boundaries into up to 100 chunks that share the budget; chunks shrink with the context window and are at most 32 KiB. The model sees a numbered patch. Findings on existing files must point to an added or context line in the chunk. Findings on entirely deleted files may omit line numbers. Any invalid entry sends the entire submission back for correction while turns remain. Findings that share a location and description are merged. A model that answers in plain text is asked once more to submit. Failed tasks never publish a partial report.
+
+#### Using a local model (Ollama and similar)
+
+Pi can talk to a model service on the local machine or the intranet. In **LLM Providers** choose the OpenAI Chat Completions protocol and enter the base URL of the service (for example `http://127.0.0.1:11434/v1`); when the service does not check keys, type any placeholder as the key. Small local models differ a lot from cloud models, so set the following in the Pi engine form to match the model:
+
+- **Context window (tokens)**: the number of tokens the model really accepts, for example 8192. Patch chunks, injected memory, tool output and the length of one response all shrink with it, and reasoning and answers share the estimated room left after the prompt, tool definitions and conversation history. Pi stops before sending a request if there is too little room. The default of 128000 is sized for cloud models; a small model on the default overflows on its first request.
+- **Model thinking**: automatic detection only knows common model families, so a custom name such as `qwen3:4b` has to be declared. Thinking parameters follow the thinking level only once the model is declared supported (`off` turns thinking off); whether the service honors them is up to the service, and **Test tool call** shows it. Choose not supported when the model rejects these parameters.
+- **Output length limit parameter**: the OpenAI-compatible endpoint of Ollama only honors `max_tokens`, so choose it there. If a service ignores the limit, Pi stops when the estimated text, reasoning and tool arguments together exceed twice the output limit sent for that turn.
+- **Binary or protected files** and **hunks larger than one chunk**: both fail the task by default. Skipping a file lists it in the summary and excludes it from reads, searches and directory listings. When splitting hunks by line, file and hunk headers count toward the byte limit.
+
+A small window produces more chunks, so the default of 20 turns may not be enough; the task then says to raise the turn limit or to split the commit.
+
 ### 6.2 MCP Servers
 
 - Built-in [CodeGraph](https://github.com/colbymchenry/codegraph) is auto-registered and bundled in production dependencies and portable release packages.
@@ -285,6 +305,20 @@ BASE_URL=http://127.0.0.1:3996 \
 node scripts/smoke.mjs
 ```
 
+Both smoke scripts create a unique directory under `SMOKE_DIR` or the system temporary directory and print its path. Cleanup removes only that run’s directory. Set `SMOKE_KEEP=1` to keep it. Use a separate `SMOKE_DATA_DIR` for the test platform.
+
+`scripts/smoke-pi.mjs` needs no real model. It starts a scripted OpenAI-compatible service on loopback and takes the platform through the Pi engine: configuration and the tool-call test, Git and SVN reviews with findings located on patch lines, notifications, a monitor rule that selects Pi and picks up new commits, switching back to OCR, timeouts and failure notifications, and service-restart recovery. It uses the same environment variables and skips the SVN stage where `svnadmin` is not installed.
+
+```bash
+SMOKE_SERVER_CMD="node server/dist/index.js" \
+SMOKE_SERVER_CWD=/opt/code-review-hub \
+SMOKE_DATA_DIR=/tmp/crp-smoke-pi/data \
+BASE_URL=http://127.0.0.1:3998 \
+node scripts/smoke-pi.mjs
+```
+
+The "back to OCR" stage only checks which engine takes the new commit. OCR is pointed at an unreachable provider there, so the run never calls a real model.
+
 ---
 
 ## 8. Development
@@ -305,7 +339,7 @@ server/src/
 ├── crypto/             # AES-256-GCM credential encryption
 ├── db/                 # SQLite migrations
 ├── deps/               # svn/git/ocr probing & version checks
-├── engines/            # Pluggable review engines & ocr adapter
+├── engines/            # Pluggable review engines, OCR and Pi adapters
 ├── mcp/                # MCP registry, injector, connectivity prober
 ├── memory/             # Project memory: store / recall / inject / feedback / distill / suppress
 ├── monitor/            # Polling, filtering, monitor state

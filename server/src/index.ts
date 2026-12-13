@@ -86,7 +86,7 @@ async function main() {
     throw new Error('REVIEW_MAX_CONCURRENCY 必须是正整数');
   }
   // Startup dependency check: svn/git are conditional (per repo type),
-  // ocr is required for reviews.
+  // OCR tasks probe their own CLI, Pi runs through its bundled SDK.
   let depReport = await checkDependencies();
   app.log.info(formatReport(depReport));
   logs.info('server', `服务启动 (data: ${dataDir})`);

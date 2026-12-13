@@ -5,8 +5,8 @@ import type Database from 'better-sqlite3';
 import type { CredentialService } from '../crypto/credentialService.js';
 import type { LogService } from '../logs/logService.js';
 import { OcrRunner, workCopyDir } from '../tasks/ocrRunner.js';
-import { ensureSvnWorkspace, svnUpdate, runSvn, SvnError } from '../vcs/svn.js';
-import { runGit, ensureGitClone, gitFetchBranch, gitPrepareCommit, gitRemote, gitResolveSha, type GitRunOptions } from '../vcs/git.js';
+import { runSvn, SvnError } from '../vcs/svn.js';
+import { runGit, gitRemote, gitResolveSha } from '../vcs/git.js';
 import {
   buildOcrConfig,
   prepareOcrHomeSvnConfig,
@@ -16,6 +16,8 @@ import {
   type OcrConfigFile,
   type OcrProviderSettings,
 } from '../providers/ocrProviderConfig.js';
+import { prepareReviewWorkspace, sampleIdentifiers, validatedNode, vcsOptions } from './reviewWorkspace.js';
+export { sampleIdentifiers, validatedNode } from './reviewWorkspace.js';
 import { workspaceKey } from '../repos/sourceVersion.js';
 import { parseOcrReport } from '../tasks/reportService.js';
 import { probeDependency } from '../deps/detector.js';
@@ -63,18 +65,6 @@ export function compareVersion(a: string, b: string): number {
     if (d !== 0) return d;
   }
   return 0;
-}
-
-/**
- * Validate the revision/commit argument before it reaches a CLI arg vector.
- * SVN nodes are bare revision numbers; git nodes are hex SHAs (4-40 chars).
- * Task nodes are validated upstream too — this is the last line of defense
- * so no value starting with '-' can ever be parsed as an option by ocr.
- */
-export function validatedNode(vcs: 'svn' | 'git', node: string): string {
-  if (vcs === 'svn' && /^\d+$/.test(node)) return node;
-  if (vcs === 'git' && /^[0-9a-fA-F]{4,40}$/.test(node)) return node;
-  throw new Error(`非法的评审节点: ${node.slice(0, 40)}`);
 }
 
 export interface OcrEngineOptions {
@@ -168,7 +158,7 @@ export class OcrEngine implements ReviewEngine {
     try {
       if (ctx.auth.type === 'svn') {
         this.opts.logs?.info('task', `#${ctx.task.id} 同步 SVN 工作副本到 r${ctx.task.node}…`);
-        await this.prepareSvnWorkCopy(ctx, workspacePath, homeEnv);
+        await prepareReviewWorkspace(ctx, workspacePath, homeEnv);
         // Seed + rewrite the slot's svn credential store in plain format and
         // verify it works BEFORE the review: a wincrypt entry seeded by a
         // different svn build fails mid-review as an auth-prompt hang that
@@ -181,7 +171,7 @@ export class OcrEngine implements ReviewEngine {
         await this.verifySvnCredentials(ctx, ctx.auth.url, homeEnv);
       } else {
         this.opts.logs?.info('task', `#${ctx.task.id} 同步 Git 仓库到 ${ctx.task.node.slice(0, 10)}…`);
-        await this.prepareGitClone(ctx, workspacePath);
+        await prepareReviewWorkspace(ctx, workspacePath);
       }
     } catch (err) {
       ctx.signal?.throwIfAborted();
@@ -210,7 +200,7 @@ export class OcrEngine implements ReviewEngine {
     wcDir: string,
     homeEnv: Record<string, string>
   ): Promise<PrepareResult> {
-    const opts = this.vcsOptions(ctx);
+    const opts = vcsOptions(ctx);
     // svn diff --summarize prints ABSOLUTE paths when given an absolute
     // target; memory scope matching expects wc-relative paths, so normalize
     // everything (git diff-tree already prints repo-relative).
@@ -254,21 +244,6 @@ export class OcrEngine implements ReviewEngine {
     return { changedFiles: files, identifiers: sampleIdentifiers(files, addedLines) };
   }
 
-  private vcsOptions(ctx: PrepareContext): GitRunOptions {
-    return {
-      signal: ctx.signal,
-      onSpawn: (child) => ctx.onSpawn({ kill: () => { if (!ctx.signal?.aborted) child.kill(); } }),
-    };
-  }
-
-  /** Bootstrap + update the SVN working copy to the task revision. */
-  private async prepareSvnWorkCopy(ctx: PrepareContext, wcDir: string, env: Record<string, string>): Promise<void> {
-    const opts = { ...this.vcsOptions(ctx), env };
-    await ensureSvnWorkspace(wcDir, ctx.auth.url, ctx.auth, opts);
-    const rev = validatedNode('svn', ctx.task.node);
-    await svnUpdate(wcDir, Number(rev), ctx.auth, opts);
-  }
-
   /**
    * Ensure THIS slot's isolated HOME has a working plain-format svn.simple
    * entry for the repo realm:
@@ -293,7 +268,7 @@ export class OcrEngine implements ReviewEngine {
     if (!auth.username || !auth.password) return;
     try {
       await runSvn(['info', ctx.auth.url], auth, {
-        ...this.vcsOptions(ctx),
+        ...vcsOptions(ctx),
         timeoutMs: 60_000,
         env: homeEnv,
         cacheAuth: true,
@@ -328,7 +303,7 @@ export class OcrEngine implements ReviewEngine {
     // calls run bare, so the store must answer on its own.
     try {
       await runSvn(['info', '--non-interactive', url], {}, {
-        ...this.vcsOptions(ctx),
+        ...vcsOptions(ctx),
         timeoutMs: 60_000,
         env: homeEnv,
       });
@@ -342,15 +317,6 @@ export class OcrEngine implements ReviewEngine {
         : 'SVN 凭据自检失败（ocr 内部 svn 将无法认证，请检查仓库的 SVN 用户名/密码配置）';
       throw new Error(`${hint}: ${reason}`, { cause: err });
     }
-  }
-
-  /** Bootstrap + fetch + checkout the git clone at the task commit. */
-  private async prepareGitClone(ctx: PrepareContext, wcDir: string): Promise<void> {
-    const opts = this.vcsOptions(ctx);
-    await ensureGitClone(wcDir, ctx.auth.url, ctx.auth, opts);
-    await gitFetchBranch(wcDir, ctx.auth.url, ctx.auth.branch ?? 'main', ctx.auth, opts);
-    const full = (await gitResolveSha(wcDir, ctx.task.node, opts)) ?? ctx.task.node;
-    await gitPrepareCommit(wcDir, ctx.auth.url, full, ctx.auth, opts);
   }
 
   /** Execute one ocr review run; returns the report path on success. */
@@ -461,26 +427,6 @@ export class OcrEngine implements ReviewEngine {
       })),
     };
   }
-}
-
-/** Identifier sampling: path segments + names + tokens from added lines. */
-export function sampleIdentifiers(files: string[], addedLines: string[]): string[] {
-  const out = new Set<string>();
-  for (const f of files) {
-    const norm = f.replace(/\\/g, '/');
-    for (const seg of norm.split('/')) {
-      if (seg && seg !== '.' && seg !== '..') out.add(seg);
-    }
-    const base = norm.split('/').pop() ?? '';
-    const stem = base.replace(/\.[^.]+$/, '');
-    if (stem.length >= 3) out.add(stem);
-  }
-  const identRe = /[A-Za-z_][A-Za-z0-9_]{3,}/g;
-  for (const line of addedLines.slice(0, 800)) {
-    const matches = line.match(identRe);
-    if (matches) for (const m of matches.slice(0, 10)) out.add(m);
-  }
-  return [...out].slice(0, 200);
 }
 
 /**

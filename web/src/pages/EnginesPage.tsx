@@ -1,37 +1,101 @@
-import { useState } from 'react';
-import { api, type Engine } from '../api/client';
+import { Fragment, useState } from 'react';
+import { api, type Engine, type PiConfig, type Provider } from '../api/client';
 import { errorText, useApi, usePageTitle } from '../api/hooks';
 import { useConfirm } from '../components/ConfirmDialog';
 import { useFlash } from '../components/Toast';
 import { useI18n } from '../i18n';
 
-const KIND_VALUES = ['ocr', 'claude-code', 'codex', 'custom-http', 'custom-script'] as const;
+const KIND_VALUES = ['ocr', 'pi', 'claude-code', 'codex', 'custom-http', 'custom-script'] as const;
+const DEFAULT_PI: PiConfig = {
+  language: '简体中文',
+  thinkingLevel: 'medium',
+  maxTurns: 20,
+  timeoutSec: 900,
+  useMemory: true,
+  instructions: '',
+  reasoning: 'auto',
+  contextWindow: 128000,
+  unreviewable: 'fail',
+  largeHunks: 'fail',
+  maxTokensField: 'default',
+};
 
 export function EnginesPage() {
   const { t } = useI18n();
   usePageTitle(t('engines.pageTitle'));
   const engines = useApi(() => api.get<Engine[]>('/api/engines'));
+  const providers = useApi(() => api.get<Provider[]>('/api/providers'));
   const flash = useFlash();
   const confirm = useConfirm();
   const [name, setName] = useState('');
   const [kind, setKind] = useState('ocr');
   const [busy, setBusy] = useState(false);
+  const [editing, setEditing] = useState<number | null>(null);
+  const [config, setConfig] = useState<PiConfig>(DEFAULT_PI);
+  const [testState, setTestState] = useState<Record<number, string>>({});
+  const [testProviderId, setTestProviderId] = useState('');
+  const [testingId, setTestingId] = useState<number | null>(null);
+  const hasPiEngine = Boolean(engines.data?.some((engine) => engine.kind === 'pi'));
+  const resetForm = () => {
+    setEditing(null);
+    setName('');
+    setKind('ocr');
+    setConfig(DEFAULT_PI);
+  };
 
   const kindLabel = (value: string) =>
-    value === 'ocr' ? t('engines.kind.ocr') : t('engines.kind.unimplemented', { kind: value });
+    value === 'ocr'
+      ? t('engines.kind.ocr')
+      : value === 'pi'
+        ? t('engines.kind.pi')
+        : t('engines.kind.unimplemented', { kind: value });
 
   const create = async (e: React.FormEvent) => {
     e.preventDefault();
     setBusy(true);
     try {
-      await api.post('/api/engines', { name: name.trim(), kind });
-      flash.ok(t('engines.toast.created'));
-      setName('');
+      const payload = { name: name.trim(), kind, ...(kind === 'pi' ? { config } : {}) };
+      if (editing === null) await api.post('/api/engines', payload);
+      else await api.put(`/api/engines/${editing}`, payload);
+      flash.ok(t(editing === null ? 'engines.toast.created' : 'engines.toast.updated'));
+      resetForm();
       await engines.reload();
     } catch (err) {
       flash.fail(errorText(err));
     } finally {
       setBusy(false);
+    }
+  };
+
+  const edit = (eng: Engine) => {
+    setEditing(eng.id);
+    setName(eng.name);
+    setKind(eng.kind);
+    setConfig({ ...DEFAULT_PI, ...eng.config });
+  };
+
+  const test = async (eng: Engine) => {
+    if (testingId !== null) return;
+    setTestingId(eng.id);
+    setTestState((s) => ({ ...s, [eng.id]: t('engines.test.pending') }));
+    try {
+      const providerId = testProviderId
+        ? Number(testProviderId)
+        : providers.data?.find((provider) => provider.isDefault)?.id ?? providers.data?.[0]?.id;
+      const result = await api.post<{ ok: boolean; error?: string; version?: string }>(
+        `/api/engines/${eng.id}/test`,
+        providerId ? { providerId } : {}
+      );
+      setTestState((s) => ({
+        ...s,
+        [eng.id]: result.ok
+          ? t('engines.test.ok', { version: result.version ?? '' })
+          : t('engines.test.fail', { error: result.error ?? '' }),
+      }));
+    } catch (err) {
+      setTestState((s) => ({ ...s, [eng.id]: errorText(err) }));
+    } finally {
+      setTestingId(null);
     }
   };
 
@@ -64,6 +128,7 @@ export function EnginesPage() {
     if (!ok) return;
     try {
       await api.del(`/api/engines/${eng.id}`);
+      if (editing === eng.id) resetForm();
       flash.ok(t('engines.toast.deleted'));
       await engines.reload();
     } catch (err) {
@@ -82,7 +147,9 @@ export function EnginesPage() {
 
       <div className="split providers-split">
         <section className="card" aria-labelledby="engine-form-title">
-          <h2 id="engine-form-title">{t('engines.form.title')}</h2>
+          <h2 id="engine-form-title">
+            {t(editing === null ? 'engines.form.title' : 'engines.form.editTitle')}
+          </h2>
           <form className="form" onSubmit={create}>
             <div className="two-col">
               <label>
@@ -96,7 +163,11 @@ export function EnginesPage() {
               </label>
               <label>
                 {t('common.type')}
-                <select value={kind} onChange={(e) => setKind(e.target.value)}>
+                <select
+                  value={kind}
+                  disabled={editing !== null}
+                  onChange={(e) => setKind(e.target.value)}
+                >
                   {KIND_VALUES.map((value) => (
                     <option key={value} value={value}>
                       {kindLabel(value)}
@@ -105,22 +176,181 @@ export function EnginesPage() {
                 </select>
               </label>
             </div>
+            {kind === 'pi' && (
+              <>
+                <div className="two-col">
+                  <label>
+                    {t('engines.pi.language')}
+                    <input
+                      maxLength={40}
+                      value={config.language}
+                      onChange={(e) => setConfig({ ...config, language: e.target.value })}
+                      required
+                    />
+                  </label>
+                  <label>
+                    {t('engines.pi.thinking')}
+                    <select
+                      value={config.thinkingLevel}
+                      onChange={(e) =>
+                        setConfig({ ...config, thinkingLevel: e.target.value as PiConfig['thinkingLevel'] })
+                      }
+                    >
+                      <option value="off">off</option>
+                      <option value="low">low</option>
+                      <option value="medium">medium</option>
+                      <option value="high">high</option>
+                    </select>
+                  </label>
+                  <label>
+                    {t('engines.pi.maxTurns')}
+                    <input
+                      type="number"
+                      min={1}
+                      max={100}
+                      value={config.maxTurns}
+                      onChange={(e) => setConfig({ ...config, maxTurns: Number(e.target.value) })}
+                    />
+                  </label>
+                  <label>
+                    {t('engines.pi.timeout')}
+                    <input
+                      type="number"
+                      min={30}
+                      max={7200}
+                      value={config.timeoutSec}
+                      onChange={(e) => setConfig({ ...config, timeoutSec: Number(e.target.value) })}
+                    />
+                  </label>
+                </div>
+                <div className="two-col">
+                  <label>
+                    {t('engines.pi.reasoning')}
+                    <select
+                      value={config.reasoning}
+                      onChange={(e) =>
+                        setConfig({ ...config, reasoning: e.target.value as PiConfig['reasoning'] })
+                      }
+                    >
+                      <option value="auto">{t('engines.pi.reasoningAuto')}</option>
+                      <option value="supported">{t('engines.pi.reasoningSupported')}</option>
+                      <option value="none">{t('engines.pi.reasoningNone')}</option>
+                    </select>
+                  </label>
+                  <label>
+                    {t('engines.pi.contextWindow')}
+                    <input
+                      type="number"
+                      min={2048}
+                      max={2000000}
+                      step={256}
+                      value={config.contextWindow}
+                      onChange={(e) => setConfig({ ...config, contextWindow: Number(e.target.value) })}
+                    />
+                  </label>
+                  <label>
+                    {t('engines.pi.unreviewable')}
+                    <select
+                      value={config.unreviewable}
+                      onChange={(e) =>
+                        setConfig({ ...config, unreviewable: e.target.value as PiConfig['unreviewable'] })
+                      }
+                    >
+                      <option value="fail">{t('engines.pi.unreviewableFail')}</option>
+                      <option value="skip">{t('engines.pi.unreviewableSkip')}</option>
+                    </select>
+                  </label>
+                  <label>
+                    {t('engines.pi.largeHunks')}
+                    <select
+                      value={config.largeHunks}
+                      onChange={(e) =>
+                        setConfig({ ...config, largeHunks: e.target.value as PiConfig['largeHunks'] })
+                      }
+                    >
+                      <option value="fail">{t('engines.pi.largeHunksFail')}</option>
+                      <option value="split">{t('engines.pi.largeHunksSplit')}</option>
+                    </select>
+                  </label>
+                  <label>
+                    {t('engines.pi.maxTokensField')}
+                    <select
+                      value={config.maxTokensField}
+                      onChange={(e) =>
+                        setConfig({ ...config, maxTokensField: e.target.value as PiConfig['maxTokensField'] })
+                      }
+                    >
+                      <option value="default">{t('engines.pi.maxTokensDefault')}</option>
+                      <option value="max_tokens">{t('engines.pi.maxTokensLegacy')}</option>
+                    </select>
+                  </label>
+                </div>
+                <p className="muted small">{t('engines.pi.localHint')}</p>
+                <label className="checkbox">
+                  <input
+                    type="checkbox"
+                    checked={config.useMemory}
+                    onChange={(e) => setConfig({ ...config, useMemory: e.target.checked })}
+                  />
+                  {t('engines.pi.useMemory')}
+                </label>
+                <label>
+                  {t('engines.pi.instructions')}
+                  <textarea
+                    maxLength={8000}
+                    rows={5}
+                    value={config.instructions}
+                    onChange={(e) => setConfig({ ...config, instructions: e.target.value })}
+                  />
+                </label>
+              </>
+            )}
             <div className="actions">
               <button className="primary" type="submit" disabled={busy}>
-                {t('common.save')}
+                {busy
+                  ? t('common.saving')
+                  : t(editing === null ? 'common.save' : 'engines.form.update')}
               </button>
+              {editing !== null && (
+                <button type="button" className="secondary" onClick={resetForm}>
+                  {t('common.cancelEdit')}
+                </button>
+              )}
             </div>
           </form>
         </section>
 
-        <section className="card grow" aria-labelledby="engine-list-title">
+        <section className="card grow engine-list" aria-labelledby="engine-list-title">
           <h2 id="engine-list-title">{t('engines.list.title')}</h2>
+          {hasPiEngine && (
+            <>
+              <label>
+                {t('engines.test.provider')}
+                <select
+                  value={testProviderId}
+                  disabled={testingId !== null}
+                  onChange={(e) => {
+                    setTestProviderId(e.target.value);
+                    setTestState({});
+                  }}
+                >
+                  <option value="">{t('engines.test.defaultProvider')}</option>
+                  {providers.data?.map((provider) => (
+                    <option key={provider.id} value={provider.id}>
+                      {provider.name} · {provider.model}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <p className="muted small">{t('engines.test.notice')}</p>
+            </>
+          )}
           {engines.data && engines.data.length === 0 && (
             <p className="muted">{t('engines.list.empty')}</p>
           )}
           {engines.data && engines.data.length > 0 && (
             <div className="table-wrap">
-              <table className="table">
+              <table className="table engine-table">
                 <caption className="visually-hidden">{t('engines.list.caption')}</caption>
                 <thead>
                   <tr>
@@ -135,65 +365,90 @@ export function EnginesPage() {
                 </thead>
                 <tbody>
                   {engines.data.map((eng) => (
-                    <tr key={eng.id}>
-                      <td>
-                        {eng.name}
-                        {eng.isDefault && (
-                          <span className="tag ok" style={{ marginLeft: 6 }}>
-                            {t('common.default')}
-                          </span>
-                        )}
-                      </td>
-                      <td className="small">{eng.kind}</td>
-                      <td className="small">
-                        {eng.capabilities ? (
-                          <>
-                            {eng.capabilities.vcs.join('/')} · MCP{' '}
-                            {eng.capabilities.mcp === 'none' ? '✗' : '✓'} · {t('engines.list.memoryCap')}{' '}
-                            {eng.capabilities.memoryInjection === 'none' ? '✗' : '✓'}
-                          </>
-                        ) : (
-                          t('engines.list.adapterMissing')
-                        )}
-                      </td>
-                      <td>
-                        <span className={`tag ${eng.enabled ? 'ok' : 'muted'}`}>
-                          {eng.enabled ? t('common.enabled') : t('common.disabled')}
-                        </span>
-                      </td>
-                      <td className="actions-cell">
-                        <div className="row-actions">
-                          <button type="button" className="link" onClick={() => void toggle(eng)}>
-                            {eng.enabled ? t('common.disable') : t('common.enable')}
-                            <span className="visually-hidden">
-                              {t('engines.list.srEngine', { name: eng.name })}
+                    <Fragment key={eng.id}>
+                      <tr>
+                        <td>
+                          {eng.name}
+                          {eng.isDefault && (
+                            <span className="tag ok" style={{ marginLeft: 6 }}>
+                              {t('common.default')}
                             </span>
-                          </button>
-                          {!eng.isDefault && eng.enabled && (
-                            <button
-                              type="button"
-                              className="link"
-                              onClick={() => void makeDefault(eng)}
-                            >
-                              {t('common.setDefault')}
+                          )}
+                        </td>
+                        <td className="small">{eng.kind === 'pi' ? 'Pi Agent' : eng.kind}</td>
+                        <td className="small">
+                          {eng.capabilities ? (
+                            <>
+                              {eng.capabilities.vcs.join('/')} · MCP&nbsp;{eng.capabilities.mcp === 'none' ? '✗' : '✓'}
+                              {' · '}{t('engines.list.memoryCap')}&nbsp;{eng.capabilities.memoryInjection === 'none' ? '✗' : '✓'}
+                            </>
+                          ) : (
+                            t('engines.list.adapterMissing')
+                          )}
+                        </td>
+                        <td>
+                          <span className={`tag ${eng.enabled ? 'ok' : 'muted'}`}>
+                            {eng.enabled ? t('common.enabled') : t('common.disabled')}
+                          </span>
+                        </td>
+                        <td className="actions-cell">
+                          <div className="row-actions">
+                            <button type="button" className="link" onClick={() => void toggle(eng)}>
+                              {eng.enabled ? t('common.disable') : t('common.enable')}
                               <span className="visually-hidden">
                                 {t('engines.list.srEngine', { name: eng.name })}
                               </span>
                             </button>
-                          )}
-                          <button
-                            type="button"
-                            className="link danger"
-                            onClick={() => void remove(eng)}
-                          >
-                            {t('common.delete')}
-                            <span className="visually-hidden">
-                              {t('engines.list.srEngine', { name: eng.name })}
-                            </span>
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
+                            {!eng.isDefault && eng.enabled && (
+                              <button
+                                type="button"
+                                className="link"
+                                onClick={() => void makeDefault(eng)}
+                              >
+                                {t('common.setDefault')}
+                                <span className="visually-hidden">
+                                  {t('engines.list.srEngine', { name: eng.name })}
+                                </span>
+                              </button>
+                            )}
+                            {eng.kind === 'pi' && (
+                              <>
+                                <button type="button" className="link" onClick={() => edit(eng)}>
+                                  {t('common.edit')}
+                                </button>
+                                <button
+                                  type="button"
+                                  className="link"
+                                  onClick={() => void test(eng)}
+                                  disabled={!eng.enabled || testingId !== null}
+                                >
+                                  {testingId === eng.id
+                                    ? t('engines.test.pending')
+                                    : t('engines.test.button')}
+                                </button>
+                              </>
+                            )}
+                            <button
+                              type="button"
+                              className="link danger"
+                              onClick={() => void remove(eng)}
+                            >
+                              {t('common.delete')}
+                              <span className="visually-hidden">
+                                {t('engines.list.srEngine', { name: eng.name })}
+                              </span>
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                      {testState[eng.id] && (
+                        <tr className="test-row">
+                          <td colSpan={5}>
+                            <div className="test-result small" role="status">{testState[eng.id]}</div>
+                          </td>
+                        </tr>
+                      )}
+                    </Fragment>
                   ))}
                 </tbody>
               </table>

@@ -1,6 +1,9 @@
 import type { FastifyInstance } from 'fastify';
 import type Database from 'better-sqlite3';
 import type { CredentialService } from '../crypto/credentialService.js';
+import { resolveProvider } from '../providers/ocrProviderConfig.js';
+import { parsePiConfig } from './pi/piConfig.js';
+import { testPiProvider } from './pi/piEngine.js';
 import {
   bootstrapEngines,
   createEngine,
@@ -20,18 +23,29 @@ import {
  *   DELETE /api/engines/:id
  *   POST   /api/engines/:id/default
  *   GET    /api/engines/:id/capabilities
+ *   POST   /api/engines/:id/test     (Pi tool-calling probe)
  */
 export function buildEngineRoutes(
   db: Database.Database,
   credentials: CredentialService,
   opts: { dataDir: string }
 ): { register: (app: FastifyInstance) => void } {
-  const KINDS = ['ocr', 'claude-code', 'codex', 'custom-http', 'custom-script'];
+  const KINDS = ['ocr', 'pi', 'claude-code', 'codex', 'custom-http', 'custom-script'];
+
+  function storedConfig(row: EngineRow) {
+    if (row.kind !== 'pi') return undefined;
+    try {
+      return parsePiConfig(JSON.parse(row.config));
+    } catch {
+      return undefined; // A damaged row must not break the list or bypass validation.
+    }
+  }
 
   const dto = (row: EngineRow) => ({
     id: row.id,
     name: row.name,
     kind: row.kind,
+    config: storedConfig(row),
     enabled: row.enabled === 1,
     isDefault: defaultEngineId(db) === row.id,
     createdAt: row.created_at,
@@ -58,17 +72,23 @@ export function buildEngineRoutes(
     });
 
     app.post('/api/engines', async (req, reply) => {
-      const body = (req.body ?? {}) as { name?: string; kind?: string };
-      const name = body.name?.trim();
+      const body = (req.body ?? {}) as { name?: string; kind?: string; config?: unknown };
+      const name = typeof body.name === 'string' ? body.name.trim() : '';
       if (!name) return reply.code(400).send({ message: '名称不能为空' });
       if (!body.kind || !KINDS.includes(body.kind)) {
         return reply.code(400).send({ message: '引擎类型无效' });
       }
       const dup = db.prepare('SELECT id FROM engine WHERE name = ?').get(name);
       if (dup) return reply.code(409).send({ message: `引擎名称 ${name} 已存在` });
+      let config = '{}';
+      try {
+        if (body.kind === 'pi') config = JSON.stringify(parsePiConfig(body.config === undefined ? {} : body.config));
+      } catch (err) {
+        return reply.code(400).send({ message: (err as Error).message });
+      }
       const info = db
-        .prepare(`INSERT INTO engine (name, kind, config, enabled) VALUES (?, ?, '{}', 1)`)
-        .run(name, body.kind);
+        .prepare(`INSERT INTO engine (name, kind, config, enabled) VALUES (?, ?, ?, 1)`)
+        .run(name, body.kind, config);
       const row = getEngineRow(db, Number(info.lastInsertRowid))!;
       return reply.code(201).send(dto(row));
     });
@@ -77,16 +97,31 @@ export function buildEngineRoutes(
       const { id } = req.params as { id: string };
       const row = getEngineRow(db, Number(id));
       if (!row) return reply.code(404).send({ message: '引擎不存在' });
-      const body = (req.body ?? {}) as { name?: string; enabled?: boolean };
-      const name = body.name?.trim() || row.name;
+      const body = (req.body ?? {}) as { kind?: string; name?: string; enabled?: boolean; config?: unknown };
+      if (body.kind !== undefined && body.kind !== row.kind) {
+        return reply.code(400).send({ message: '不可改变已有引擎的类型' });
+      }
+      if ((body.name !== undefined && (typeof body.name !== 'string' || !body.name.trim())) ||
+          (body.enabled !== undefined && typeof body.enabled !== 'boolean')) {
+        return reply.code(400).send({ message: '引擎名称或启用状态无效' });
+      }
+      const name = body.name?.trim() ?? row.name;
       if (name !== row.name) {
         const dup = db.prepare('SELECT id FROM engine WHERE name = ?').get(name);
         if (dup) return reply.code(409).send({ message: `引擎名称 ${name} 已存在` });
       }
+      let config = row.config;
+      if (body.config !== undefined && row.kind === 'pi') {
+        try {
+          config = JSON.stringify(parsePiConfig(body.config));
+        } catch (err) {
+          return reply.code(400).send({ message: (err as Error).message });
+        }
+      }
       db.prepare(
-        `UPDATE engine SET name = ?, enabled = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+        `UPDATE engine SET name = ?, enabled = ?, config = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
          WHERE id = ?`
-      ).run(name, body.enabled === undefined ? row.enabled : body.enabled ? 1 : 0, row.id);
+      ).run(name, body.enabled === undefined ? row.enabled : body.enabled ? 1 : 0, config, row.id);
       return dto(getEngineRow(db, row.id)!);
     });
 
@@ -104,6 +139,10 @@ export function buildEngineRoutes(
           message: `引擎被 ${inUse.n} 个历史任务引用，请停用而非删除`,
         });
       }
+      if (db.prepare('SELECT 1 FROM repo WHERE engine_id = ? UNION ALL SELECT 1 FROM monitor_rule WHERE engine_id = ?')
+        .get(row.id, row.id)) {
+        return reply.code(409).send({ message: '引擎已绑定仓库或监控规则，请先解除绑定' });
+      }
       db.prepare('DELETE FROM engine WHERE id = ?').run(row.id);
       if (defaultEngineId(db) === row.id) {
         db.prepare("DELETE FROM setting WHERE key = 'default_engine_id'").run();
@@ -118,6 +157,28 @@ export function buildEngineRoutes(
       if (!row.enabled) return reply.code(400).send({ message: '停用的引擎不能设为默认' });
       setDefaultEngine(db, row.id);
       return dto(row);
+    });
+
+    app.post('/api/engines/:id/test', async (req, reply) => {
+      const row = getEngineRow(db, Number((req.params as { id: string }).id));
+      if (!row) return reply.code(404).send({ message: '引擎不存在' });
+      if (row.kind !== 'pi' || !row.enabled) return reply.code(400).send({ message: '请选择已启用的 Pi 引擎' });
+      const config = storedConfig(row);
+      if (!config) return reply.code(400).send({ message: 'Pi 引擎配置无法读取，请重新保存配置' });
+      const { providerId } = (req.body ?? {}) as { providerId?: number };
+      if (providerId !== undefined && (!Number.isSafeInteger(providerId) || providerId < 1)) {
+        return reply.code(400).send({ message: '无效的 Provider ID' });
+      }
+      const provider = resolveProvider(db, credentials, providerId);
+      if (!provider) return { ok: false, error: '请先配置可用的 LLM Provider' };
+      const controller = new AbortController();
+      const cancel = () => controller.abort();
+      reply.raw.once('close', cancel);
+      try {
+        return await testPiProvider(provider, controller.signal, config);
+      } finally {
+        reply.raw.off('close', cancel);
+      }
     });
 
     app.get('/api/engines/:id/capabilities', async (req, reply) => {

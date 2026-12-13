@@ -1,3 +1,4 @@
+import { lazy, Suspense } from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { AuthProvider } from './auth/AuthContext';
 import { RequireAuth, RequirePermission } from './auth/RequireAuth';
@@ -14,7 +15,6 @@ import { MonitorPage } from './pages/MonitorPage';
 import { TriggerPage } from './pages/TriggerPage';
 import { TasksPage, TaskDetailPage } from './pages/TasksPage';
 import { ProvidersPage } from './pages/ProvidersPage';
-import { EnginesPage } from './pages/EnginesPage';
 import { McpServersPage } from './pages/McpServersPage';
 import { RepoMemoryPage } from './pages/RepoMemoryPage';
 import { NotificationsPage } from './pages/NotificationsPage';
@@ -22,6 +22,10 @@ import { LogsPage } from './pages/LogsPage';
 import { SettingsPage } from './pages/SettingsPage';
 import ShareReportPage from './pages/ShareReportPage';
 import './App.css';
+
+const EnginesPage = lazy(async () => ({
+  default: (await import('./pages/EnginesPage')).EnginesPage,
+}));
 
 export default function App() {
   return (
@@ -68,7 +72,9 @@ export default function App() {
                     path="/engines"
                     element={
                       <RequirePermission perm="engine:edit">
-                        <EnginesPage />
+                        <Suspense fallback={<progress />}>
+                          <EnginesPage />
+                        </Suspense>
                       </RequirePermission>
                     }
                   />

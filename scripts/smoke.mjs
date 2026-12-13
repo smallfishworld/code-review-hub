@@ -14,7 +14,7 @@
  *
  * Environment:
  *   BASE_URL        platform base URL (default http://127.0.0.1:3000)
- *   SMOKE_DIR       scratch dir (default: <tmp>/crp-smoke-<timestamp>)
+ *   SMOKE_DIR       parent for a unique scratch directory (default: system temp)
  *   ADMIN_PASSWORD  admin password to set/use (default: smoke-admin-123)
  *   SMOKE_LLM_BASE / SMOKE_LLM_MODEL / SMOKE_LLM_KEY / SMOKE_LLM_PROTOCOL
  *                   optional provider to create (otherwise ocr's own config
@@ -32,14 +32,15 @@
 import { execFileSync, spawn } from 'node:child_process';
 import { createServer } from 'node:http';
 import { createServer as createTcpServer } from 'node:net';
-import { createWriteStream, mkdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { createWriteStream, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { createSmokeScratch } from './smoke-scratch.mjs';
 
 const BASE = (process.env.BASE_URL ?? 'http://127.0.0.1:3000').replace(/\/+$/, '');
 const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD ?? 'smoke-admin-123';
 const TIMEOUT_MS = Number(process.env.SMOKE_TIMEOUT_MS ?? 20 * 60_000);
-const SCRATCH = process.env.SMOKE_DIR ?? join(tmpdir(), `crp-smoke-${Date.now()}`);
+const SCRATCH_RUN = createSmokeScratch(process.env.SMOKE_DIR, 'crp-smoke-');
+const SCRATCH = SCRATCH_RUN.path;
 const KEEP = process.env.SMOKE_KEEP === '1';
 
 const SERVER_CMD = process.env.SMOKE_SERVER_CMD ?? '';
@@ -47,6 +48,7 @@ const SERVER_CWD = process.env.SMOKE_SERVER_CWD ?? process.cwd();
 const SERVER_DATA_DIR = process.env.SMOKE_DATA_DIR ?? '';
 const SERVER_LOG = join(SCRATCH, 'server.log');
 
+let password = ADMIN_PASSWORD;
 let token = null;
 const results = [];
 
@@ -236,6 +238,7 @@ function startServerProcess() {
       PORT: port,
       HOST: '127.0.0.1',
       DATA_DIR: SERVER_DATA_DIR,
+      INIT_ADMIN_PASSWORD: ADMIN_PASSWORD,
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
@@ -310,6 +313,25 @@ async function restartServer() {
 
 // --- waits ------------------------------------------------------------------
 
+/**
+ * A server started with INIT_ADMIN_PASSWORD admits that password once and
+ * then requires a change, so a reused data dir may hold either value.
+ */
+async function login() {
+  let res;
+  try {
+    res = await api('POST', '/api/auth/login', { username: 'admin', password });
+  } catch {
+    password = `${ADMIN_PASSWORD}-smoke`;
+    res = await api('POST', '/api/auth/login', { username: 'admin', password });
+  }
+  token = res.token;
+  if (res.user.mustChangePassword) {
+    password = `${ADMIN_PASSWORD}-smoke`;
+    await api('POST', '/api/auth/password', { currentPassword: ADMIN_PASSWORD, password });
+  }
+}
+
 async function waitForTask(taskId) {
   const deadline = Date.now() + TIMEOUT_MS;
   let last = null;
@@ -343,7 +365,6 @@ async function waitForLogs(taskId, predicate, timeoutMs = 60_000) {
 }
 
 async function main() {
-  mkdirSync(SCRATCH, { recursive: true });
   console.log(`platform: ${BASE}`);
   console.log(`scratch:  ${SCRATCH}`);
 
@@ -366,14 +387,11 @@ async function main() {
 
   const auth = await api('GET', '/api/auth/status');
   if (!auth.loginRequired) {
+    // Auth disabled: setting a password is what turns it on.
     await api('POST', '/api/auth/password', { password: ADMIN_PASSWORD });
     ok('首次设置管理员口令');
   }
-  const login = await api('POST', '/api/auth/login', {
-    username: 'admin',
-    password: ADMIN_PASSWORD,
-  });
-  token = login.token;
+  await login();
   ok('管理员登录', `token ${token.slice(0, 8)}…`);
   try {
     await api('GET', '/api/repos');
@@ -661,12 +679,8 @@ async function main() {
     await restartServer();
     ok('服务已重启', SERVER_CMD);
 
-    // sessions are in-memory: the old token is gone, log in again
-    const relogin = await api('POST', '/api/auth/login', {
-      username: 'admin',
-      password: ADMIN_PASSWORD,
-    });
-    token = relogin.token;
+    // Sessions are in-memory: the old token is gone, log in again
+    await login();
     ok('重启后重新登录');
 
     const after = (await api('GET', '/api/monitor/status')).find((s) => s.repoId === svnRepo.id);
@@ -711,12 +725,10 @@ main()
     console.log('\n================ SUMMARY ================');
     console.log(`passed: ${results.filter((r) => r.ok).length}  failed: ${failed.length}`);
     for (const f of failed) console.log(`  FAILED: ${f.name} — ${f.detail}`);
-    if (!KEEP) {
-      try {
-        rmSync(SCRATCH, { recursive: true, force: true });
-      } catch {
-        // Windows may hold handles briefly; leaving the dir is harmless
-      }
+    try {
+      SCRATCH_RUN.cleanup(KEEP);
+    } catch {
+      // Windows may hold handles briefly; leaving this run's dir is harmless.
     }
     process.exit(failed.length === 0 ? 0 : 1);
   });

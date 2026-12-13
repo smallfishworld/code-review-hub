@@ -22,7 +22,7 @@ export interface DependencyResult {
   /**
    * Whether this dependency is required unconditionally. svn/git are
    * conditional (only needed when a repo of that type is configured);
-   * ocr is always required for reviews.
+   * ocr is needed only for reviews using the OCR engine.
    */
   conditional: boolean;
 }
@@ -41,7 +41,7 @@ export const DEPENDENCY_SPECS: Record<
   { conditional: boolean; minVersion?: string; note?: string; officialUrl: string }
 > = {
   ocr: {
-    conditional: false,
+    conditional: true,
     // SVN single-revision reviews (`ocr review --commit <rev>` on an SVN
     // working copy) landed in the 1.12.13 fork; older builds only support
     // SVN workspace mode.
@@ -207,7 +207,7 @@ export async function checkDependencies(): Promise<DependencyReport> {
 /** Human-readable summary for the startup log. */
 export function formatReport(report: DependencyReport): string {
   const lines = report.results.map((r) => {
-    const tag = r.conditional ? ' (optional, per repo type)' : ' (required)';
+    const tag = r.conditional ? ' (optional, per repo/engine)' : ' (required)';
     if (r.found && r.executable) {
       return `  [ok]   ${r.command}${tag}: ${r.version ?? 'version unknown'}`;
     }

@@ -1,3 +1,4 @@
+import type { PiStats } from './pi/contracts.js';
 import type { TaskRecord, TaskSpawnHandler } from '../tasks/taskQueue.js';
 
 /**
@@ -17,7 +18,7 @@ export type EngineVcs = 'svn' | 'git';
 export type EngineMcpMode = 'config-inject' | 'none';
 
 /** How pre-review memory/context is fed to the engine. */
-export type EngineMemoryMode = 'requirement' | 'none';
+export type EngineMemoryMode = 'requirement' | 'prompt' | 'none';
 
 export interface EngineCapabilities {
   vcs: EngineVcs[];
@@ -87,6 +88,8 @@ export interface ReviewRequest {
 
 export interface EngineRawResult {
   exitCode: number;
+  retryable?: boolean;
+  piStats?: PiStats;
   error?: string;
 }
 

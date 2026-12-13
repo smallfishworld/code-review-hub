@@ -189,6 +189,7 @@ const ROUTE_RULES: RouteRule[] = [
   { method: 'PUT', pattern: /^\/api\/engines\/[^/]+$/, access: 'engine:edit' },
   { method: 'DELETE', pattern: /^\/api\/engines\/[^/]+$/, access: 'engine:edit' },
   { method: 'POST', pattern: /^\/api\/engines\/[^/]+\/default$/, access: 'engine:edit' },
+  { method: 'POST', pattern: /^\/api\/engines\/[^/]+\/test$/, access: 'engine:edit' },
 
   // --- MCP servers ---
   { method: 'GET', pattern: /^\/api\/mcp-servers$/, access: 'authenticated' },

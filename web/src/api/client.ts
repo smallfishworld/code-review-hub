@@ -86,6 +86,7 @@ export interface Repo {
   /** Ordered model pool; empty = inherit the global default provider. */
   providerIds: number[];
   providerLabels: string[];
+  engineId: number | null;
   enabled: boolean;
   hasCredential: boolean;
   /** Workspace prewarm state: pending/preparing = download in flight. */
@@ -104,6 +105,8 @@ export interface Task {
   author?: string;
   /** Model bound at enqueue time ("name · model"); undefined for legacy rows. */
   providerLabel?: string;
+  engineName?: string;
+  piStats?: { turns: number; toolCalls: number; inputTokens: number; outputTokens: number; files: number };
   error?: string;
   ocrExitCode?: number;
   startedAt?: string;
@@ -202,6 +205,7 @@ export interface MonitorRule {
   authorWhitelist: string[];
   pathPrefixes: string[];
   backtrackNodes: number;
+  engineId: number | null;
   enabled: boolean;
   status: MonitorStatus | null;
 }
@@ -403,7 +407,7 @@ export interface EngineCapabilitiesDto {
   revisionMode: 'single' | 'range';
   fullFileScan: boolean;
   mcp: 'config-inject' | 'none';
-  memoryInjection: 'requirement' | 'none';
+  memoryInjection: 'requirement' | 'prompt' | 'none';
   resume: boolean;
   streaming: boolean;
   minVersion?: string;
@@ -416,8 +420,23 @@ export interface Engine {
   enabled: boolean;
   isDefault: boolean;
   capabilities: EngineCapabilitiesDto | null;
+  config?: PiConfig;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface PiConfig {
+  language: string;
+  thinkingLevel: 'off' | 'low' | 'medium' | 'high';
+  maxTurns: number;
+  timeoutSec: number;
+  useMemory: boolean;
+  instructions: string;
+  reasoning: 'auto' | 'supported' | 'none';
+  contextWindow: number;
+  unreviewable: 'fail' | 'skip';
+  largeHunks: 'fail' | 'split';
+  maxTokensField: 'default' | 'max_tokens';
 }
 
 export interface McpServer {

@@ -25,6 +25,8 @@ export interface RunOptions {
   cwd?: string;
   /** Milliseconds before the process is killed. */
   timeoutMs?: number;
+  /** Fail rather than keep an unbounded review patch in memory. */
+  maxStdoutBytes?: number;
   /** Extra env entries (merged over process.env). */
   env?: Record<string, string>;
   signal?: AbortSignal;
@@ -84,12 +86,19 @@ export function runSvn(
         }, opts.timeoutMs)
       : null;
 
-    child.stdout.on('data', (d: Buffer) => {
-      stdout += d.toString('utf8');
+    let stdoutBytes = 0;
+    let overflow = false;
+    // Let the stream decoder join UTF-8 characters split across chunks.
+    child.stdout.setEncoding('utf8').on('data', (data: string) => {
+      if (overflow) return;
+      if (opts.maxStdoutBytes && (stdoutBytes += Buffer.byteLength(data)) > opts.maxStdoutBytes) {
+        overflow = true;
+        child.kill();
+        return;
+      }
+      stdout += data;
     });
-    child.stderr.on('data', (d: Buffer) => {
-      stderr += d.toString('utf8');
-    });
+    child.stderr.setEncoding('utf8').on('data', (data: string) => { stderr += data; });
     child.on('error', (err) => {
       unbind();
       if (!settled) {
@@ -105,6 +114,8 @@ export function runSvn(
       if (timer) clearTimeout(timer);
       if (opts.signal?.aborted) {
         reject(opts.signal.reason);
+      } else if (overflow) {
+        reject(new SvnError(`svn 输出超出限制（${opts.maxStdoutBytes} 字节）`, code, ''));
       } else if (code === 0) {
         resolve({ stdout, stderr, code });
       } else {
@@ -303,7 +314,7 @@ export async function ensureSvnWorkspace(
     await runSvn(['checkout', url, path], auth, {
       timeoutMs: 30 * 60_000,
       ...opts,
-      cacheAuth: true,
+      cacheAuth: opts.cacheAuth ?? true,
     });
   });
 }

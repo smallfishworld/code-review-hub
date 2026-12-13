@@ -1,5 +1,5 @@
 import { useEffect, useId, useState } from 'react';
-import { api, type MonitorRule, type Repo } from '../api/client';
+import { api, type Engine, type MonitorRule, type Repo } from '../api/client';
 import { errorText, useApi, usePageTitle } from '../api/hooks';
 import { usePermission } from '../auth/AuthContext';
 import { useFlash } from '../components/Toast';
@@ -10,6 +10,7 @@ interface RuleForm {
   authorWhitelist: string;
   pathPrefixes: string;
   backtrackNodes: number;
+  engineId: number | null;
 }
 
 const defaults: RuleForm = {
@@ -17,6 +18,7 @@ const defaults: RuleForm = {
   authorWhitelist: '',
   pathPrefixes: '',
   backtrackNodes: 0,
+  engineId: null,
 };
 
 const INIT_LABEL_KEYS: Record<string, MessageKey> = {
@@ -31,6 +33,7 @@ export function MonitorPage() {
   const canEdit = usePermission('monitor:edit');
   const repos = useApi(() => api.get<Repo[]>('/api/repos'));
   const rules = useApi(() => api.get<MonitorRule[]>('/api/monitor/rules'));
+  const engines = useApi(() => api.get<Engine[]>('/api/engines'));
   const flash = useFlash();
   const [selectedRepo, setSelectedRepo] = useState<number | null>(null);
   const [form, setForm] = useState<RuleForm>(defaults);
@@ -43,9 +46,11 @@ export function MonitorPage() {
     paths: useId(),
     backtrack: useId(),
     hint: useId(),
+    engine: useId(),
   };
 
   const currentRule = rules.data?.find((r) => r.repoId === selectedRepo) ?? null;
+  const selectableEngines = engines.data?.filter((engine) => engine.enabled && engine.capabilities) ?? [];
 
   useEffect(() => {
     if (selectedRepo === null && repos.data && repos.data.length > 0) {
@@ -60,12 +65,13 @@ export function MonitorPage() {
         authorWhitelist: currentRule.authorWhitelist.join('\n'),
         pathPrefixes: currentRule.pathPrefixes.join('\n'),
         backtrackNodes: currentRule.backtrackNodes,
+        engineId: currentRule.engineId ?? null,
       });
     } else {
       setForm(defaults);
     }
     setFormError(null);
-  }, [currentRule?.id, selectedRepo]);
+  }, [currentRule, selectedRepo]);
 
   const parseLines = (text: string) =>
     text
@@ -92,6 +98,7 @@ export function MonitorPage() {
         authorWhitelist: parseLines(form.authorWhitelist),
         pathPrefixes: parseLines(form.pathPrefixes),
         backtrackNodes: form.backtrackNodes,
+        engineId: form.engineId,
       });
       flash.ok(t('monitor.toast.saved'));
       await rules.reload();
@@ -155,6 +162,17 @@ export function MonitorPage() {
                 </select>
               </label>
               <fieldset className="form-fieldset" disabled={!canEdit}>
+                <label htmlFor={ids.engine}>
+                  {t('engine.inheritMonitor')}
+                  <select id={ids.engine} value={form.engineId ?? ''} onChange={(e) => setForm({ ...form, engineId: e.target.value ? Number(e.target.value) : null })}>
+                    <option value="">{t('engine.inheritRepo')}</option>
+                    {selectableEngines.map((engine) => (
+                      <option key={engine.id} value={engine.id}>{engine.name}{engine.isDefault ? ` · ${t('common.default')}` : ''}</option>
+                    ))}
+                    {form.engineId !== null && !selectableEngines.some((engine) => engine.id === form.engineId) && <option value={form.engineId}>{t('engine.unavailable', { id: form.engineId })}</option>}
+                  </select>
+                  <span className="muted small">{t('engine.monitorHint')}</span>
+                </label>
                 <div className="two-col">
                   <label htmlFor={ids.interval}>
                     {t('monitor.form.interval')}

@@ -1,6 +1,7 @@
 import type Database from 'better-sqlite3';
 import type { CredentialService } from '../crypto/credentialService.js';
 import type { LogService } from '../logs/logService.js';
+import { PiEngine } from './pi/piEngine.js';
 import { OcrEngine } from './ocrEngine.js';
 import type { ReviewEngine } from './types.js';
 
@@ -13,7 +14,7 @@ import type { ReviewEngine } from './types.js';
 export interface EngineRow {
   id: number;
   name: string;
-  kind: 'ocr' | 'claude-code' | 'codex' | 'custom-http' | 'custom-script';
+  kind: 'pi' | 'ocr' | 'claude-code' | 'codex' | 'custom-http' | 'custom-script';
   config: string;
   credential_id: number | null;
   enabled: number;
@@ -82,7 +83,7 @@ export function bootstrapEngines(db: Database.Database): EngineBootstrapResult {
 
 export class EngineNotSupportedError extends Error {
   constructor(kind: string) {
-    super(`引擎类型 ${kind} 的适配器尚未实现（当前仅支持 ocr）`);
+    super(`引擎类型 ${kind} 的适配器尚未实现（当前支持 ocr 和 Pi Agent）`);
   }
 }
 
@@ -93,6 +94,7 @@ export function createEngine(
   credentials: CredentialService,
   opts: { dataDir: string; logs?: LogService }
 ): ReviewEngine {
+  if (row.kind === 'pi') return new PiEngine(row.id, row.name, row.config, db, credentials, opts.dataDir);
   if (row.kind !== 'ocr') throw new EngineNotSupportedError(row.kind);
   return new OcrEngine(row.id, row.name, db, credentials, {
     dataDir: opts.dataDir,

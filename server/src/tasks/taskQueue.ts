@@ -3,6 +3,8 @@ import { EventEmitter } from 'node:events';
 import type { LogService } from '../logs/logService.js';
 import { repoSourceVersion } from '../repos/sourceVersion.js';
 import { resolveEngineForRepo } from '../engines/resolver.js';
+import type { PiStats } from '../engines/pi/contracts.js';
+import { pickPiProvider } from '../engines/pi/piSelection.js';
 import { pickProviderForTask } from '../providers/pool.js';
 import type { CompletedReviewReport, ReportService } from './reportService.js';
 
@@ -20,11 +22,13 @@ export interface TaskRecord {
   workspaceSlot?: number;
   monitorRuleId?: number;
   engineId?: number;
+  engineName?: string;
   engineSelectionError?: string;
   /** LLM provider (model) this task was assigned at enqueue time. */
   providerId?: number;
   /** Snapshot of the provider's "name · model" at enqueue time. */
   providerLabel?: string;
+  piStats?: PiStats;
   author?: string;
   /** Commit log message, snapshotted at enqueue time. */
   commitMessage?: string;
@@ -43,6 +47,7 @@ export interface TaskExecutionResult {
   exitCode: number;
   error?: string;
   report?: CompletedReviewReport;
+  retryable?: boolean;
 }
 
 interface EnqueueContext {
@@ -57,6 +62,9 @@ export interface TaskCompletedEvent {
   task: TaskRecord;
 }
 
+const TASK_SELECT = `SELECT task.*,
+  (SELECT e.name FROM engine e WHERE e.id = task.engine_id) AS engine_name FROM task`;
+
 /** Map a raw DB row (snake_case) to the TaskRecord shape (camelCase). */
 function rowToTask(row: Record<string, unknown>): TaskRecord {
   return {
@@ -68,9 +76,11 @@ function rowToTask(row: Record<string, unknown>): TaskRecord {
     sourceVersion: row.source_version as number,
     monitorRuleId: (row.monitor_rule_id as number | null) ?? undefined,
     engineId: (row.engine_id as number | null) ?? undefined,
+    engineName: (row.engine_name as string | null) ?? undefined,
     engineSelectionError: (row.engine_selection_error as string | null) ?? undefined,
     providerId: (row.provider_id as number | null) ?? undefined,
     providerLabel: (row.provider_label as string | null) ?? undefined,
+    piStats: row.pi_stats ? JSON.parse(row.pi_stats as string) : undefined,
     author: (row.author as string | null) ?? undefined,
     commitMessage: (row.commit_message as string | null) ?? undefined,
     commitDate: (row.commit_date as string | null) ?? undefined,
@@ -162,7 +172,7 @@ export class TaskQueue extends EventEmitter {
     // 再次触发").
     const active = this.db
       .prepare(
-        `SELECT * FROM task
+        `${TASK_SELECT}
          WHERE repo_id = ? AND source_version = ? AND node = ? AND trigger = ? AND status IN ('queued','running')`
       )
       .get(repoId, sourceVersion, node, trigger) as Record<string, unknown> | undefined;
@@ -172,16 +182,22 @@ export class TaskQueue extends EventEmitter {
     const commitDate = context.commit?.date ?? null;
     let engineId: number | null = null;
     let engineSelectionError: string | null = null;
+    let isPi = false;
     try {
-      engineId = resolveEngineForRepo(this.db, repoId, monitorRuleId).row.id;
+      const { row } = resolveEngineForRepo(this.db, repoId, monitorRuleId);
+      engineId = row.id;
+      isPi = row.kind === 'pi';
     } catch (err) {
       engineSelectionError = err instanceof Error ? err.message : String(err);
     }
-    // Bind the model NOW (not at execution): concurrent reviews of this repo
-    // spread across the pool by current load, and the assignment is persisted
-    // so a restart/retry keeps the same model. No pool -> null -> the
-    // executor falls back to the global default provider.
-    const provider = pickProviderForTask(this.db, repoId);
+    // Preserve the pool assignment for legacy tasks, including those with an
+    // engine selection error. Pi additionally pins the inherited global model.
+    let provider = null;
+    try {
+      provider = isPi ? pickPiProvider(this.db, repoId) : pickProviderForTask(this.db, repoId);
+    } catch (err) {
+      engineSelectionError ??= err instanceof Error ? err.message : String(err);
+    }
     const info = this.db
       .prepare(
         `INSERT INTO task (repo_id, source_version, node, trigger, status, author, monitor_rule_id, engine_id, engine_selection_error, provider_id, provider_label, commit_message, commit_date)
@@ -263,7 +279,7 @@ export class TaskQueue extends EventEmitter {
   }
 
   find(taskId: number): TaskRecord | null {
-    const row = this.db.prepare('SELECT * FROM task WHERE id = ?').get(taskId) as Record<string, unknown> | undefined;
+    const row = this.db.prepare(`${TASK_SELECT} WHERE id = ?`).get(taskId) as Record<string, unknown> | undefined;
     return row ? rowToTask(row) : null;
   }
 
@@ -310,7 +326,7 @@ export class TaskQueue extends EventEmitter {
       this.db.prepare(`SELECT COUNT(*) AS n FROM task ${where}`).get(...params) as { n: number }
     ).n;
     const items = this.db
-      .prepare(`SELECT * FROM task ${where} ORDER BY id DESC LIMIT ? OFFSET ?`)
+      .prepare(`${TASK_SELECT} ${where} ORDER BY id DESC LIMIT ? OFFSET ?`)
       .all(...params, filter.limit ?? 50, filter.offset ?? 0) as Record<string, unknown>[];
     return { total, items: items.map(rowToTask) };
   }
@@ -469,7 +485,7 @@ export class TaskQueue extends EventEmitter {
           // failing, review incomplete) the rerun hits the same wall and burns
           // up to the full task timeout again — #18 did exactly that for ~1h.
           // Only retry failures that a fresh run can plausibly fix.
-          if (!isRetryableFailure(error, exitCode)) {
+          if (!(result.retryable ?? isRetryableFailure(error, exitCode))) {
             this.logs?.warn(
               'task',
               `#${task.id} 失败原因不可通过重试修复，跳过自动重试: ${error ?? `exit=${exitCode}`}`
@@ -545,6 +561,9 @@ export class TaskQueue extends EventEmitter {
   private commitReport(taskId: number, report: CompletedReviewReport): void {
     this.db.transaction(() => {
       this.reports!.indexNormalizedReport(taskId, report);
+      if (report.piStats) {
+        this.db.prepare('UPDATE task SET pi_stats = ? WHERE id = ?').run(JSON.stringify(report.piStats), taskId);
+      }
       this.finish(taskId, 'succeeded', null, 0);
     })();
   }

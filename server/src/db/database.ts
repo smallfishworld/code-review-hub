@@ -4,13 +4,18 @@ import { join } from 'node:path';
 
 export type RepoType = 'svn' | 'git';
 
-export const SCHEMA_VERSION = 20;
+export const SCHEMA_VERSION = 21;
 
 /**
  * Ordered, append-only list of migrations. Each entry runs once, tracked in
  * the `schema_migrations` table. Never edit an already-shipped migration.
  */
-const MIGRATIONS: { version: number; name: string; up: (db: Database.Database) => void }[] = [
+const MIGRATIONS: {
+  version: number;
+  name: string;
+  rebuildReferencedTable?: boolean;
+  up: (db: Database.Database) => void;
+}[] = [
   {
     version: 1,
     name: 'initial-schema',
@@ -739,6 +744,34 @@ const MIGRATIONS: { version: number; name: string; up: (db: Database.Database) =
       `);
     },
   },
+  {
+    version: 21,
+    name: 'pi-review-engine',
+    rebuildReferencedTable: true,
+    up: (db) => {
+      // SQLite cannot extend the kind CHECK in place. Keep ids and the
+      // AUTOINCREMENT high-water mark, including previously deleted engines.
+      db.exec(`
+        CREATE TABLE engine_new (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          name TEXT NOT NULL UNIQUE,
+          kind TEXT NOT NULL CHECK (kind IN ('ocr','pi','claude-code','codex','custom-http','custom-script')),
+          config TEXT NOT NULL DEFAULT '{}',
+          credential_id INTEGER REFERENCES credential(id),
+          enabled INTEGER NOT NULL DEFAULT 1,
+          created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+          updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+        );
+        INSERT INTO engine_new SELECT * FROM engine;
+        UPDATE sqlite_sequence SET seq = MAX(seq, COALESCE(
+          (SELECT seq FROM sqlite_sequence WHERE name = 'engine'), 0))
+          WHERE name = 'engine_new';
+        DROP TABLE engine;
+        ALTER TABLE engine_new RENAME TO engine;
+        ALTER TABLE task ADD COLUMN pi_stats TEXT;
+      `);
+    },
+  },
 ];
 
 export class DatabaseError extends Error {}
@@ -785,12 +818,22 @@ export function openDatabase(opts: DbOptions): Database.Database {
     if (applied.has(m.version)) continue;
     const tx = db.transaction(() => {
       m.up(db);
+      if (m.rebuildReferencedTable && db.prepare('PRAGMA foreign_key_check').get()) {
+        throw new DatabaseError(`迁移 ${m.version} 外键校验失败`);
+      }
       db.prepare('INSERT INTO schema_migrations (version, name) VALUES (?, ?)').run(
         m.version,
         m.name
       );
     });
-    tx();
+    // foreign_keys can only be changed outside a transaction. Always restore
+    // enforcement even if the replacement or integrity check rolls back.
+    if (m.rebuildReferencedTable) db.pragma('foreign_keys = OFF');
+    try {
+      tx();
+    } finally {
+      if (m.rebuildReferencedTable) db.pragma('foreign_keys = ON');
+    }
   }
 
   const current = db.pragma('user_version', { simple: true }) as number;

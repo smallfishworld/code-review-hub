@@ -228,6 +228,7 @@ export function TasksPage() {
                     <th scope="col">{t('tasks.col.author')}</th>
                     <th scope="col">{t('tasks.col.trigger')}</th>
                     <th scope="col">{t('tasks.col.model')}</th>
+                    <th scope="col">{t('tasks.detail.reviewEngine')}</th>
                     <th scope="col">{t('common.status')}</th>
                     <th scope="col">{t('tasks.col.createdAt')}</th>
                     <th scope="col" className="actions-cell">
@@ -252,6 +253,7 @@ export function TasksPage() {
                       <td className="nowrap small">
                         {task.providerLabel ?? t('tasks.defaultModel')}
                       </td>
+                      <td className="nowrap small">{task.engineName ?? '—'}</td>
                       <td>
                         <span className={`tag ${task.status}`}>
                           {STATUS_KEYS[task.status] ? t(STATUS_KEYS[task.status]) : task.status}
@@ -511,7 +513,10 @@ function TaskDetail({ taskId }: { taskId: number }) {
             <div className="stat">
               <span className="stat-label">{t('tasks.detail.reviewEngine')}</span>
               <span className="stat-value">
-                {report.data?.report.engine ?? t('tasks.detail.legacyEngine')}
+                {item.engineName ??
+                  (report.data
+                    ? report.data.report.engine ?? t('tasks.detail.legacyEngine')
+                    : '—')}
               </span>
             </div>
             <div className="stat">
@@ -535,6 +540,20 @@ function TaskDetail({ taskId }: { taskId: number }) {
               {t('tasks.detail.failureReason', { error: item.error })}
             </div>
           )}
+        </section>
+      )}
+
+      {item?.piStats && (
+        <section className="card" aria-labelledby="task-pi-stats-title">
+          <h2 id="task-pi-stats-title">{t('tasks.detail.piStats')}</h2>
+          <div className="stat-grid">
+            {(['turns', 'toolCalls', 'inputTokens', 'outputTokens', 'files'] as const).map((key) => (
+              <div className="stat" key={key}>
+                <span className="stat-label">{t(`tasks.detail.pi.${key}`)}</span>
+                <span className="stat-value">{item.piStats![key].toLocaleString()}</span>
+              </div>
+            ))}
+          </div>
         </section>
       )}
 

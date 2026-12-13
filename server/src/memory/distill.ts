@@ -1,6 +1,7 @@
 import type Database from 'better-sqlite3';
 import type { CredentialService } from '../crypto/credentialService.js';
-import { resolveTaskProvider } from '../providers/ocrProviderConfig.js';
+import { resolveTaskProvider, type Protocol } from '../providers/ocrProviderConfig.js';
+import { chatEndpoint } from '../providers/providerTester.js';
 import { MemoryStore, type MemoryEntry, type MemoryKind } from './store.js';
 
 /**
@@ -38,12 +39,16 @@ export async function callLlm(settings: {
   prompt: string;
   maxTokens?: number;
 }): Promise<string> {
-  const base = settings.apiBase.replace(/\/+$/, '');
+  // Same normalisation as reviews and the connectivity test: a base that already
+  // ends in /v1 (or the full route) must not gain a second version prefix.
+  const endpoint = chatEndpoint(settings.apiBase, settings.protocol as Protocol);
+  if (!/^https?:\/\//i.test(endpoint)) throw new Error(`LLM 接口地址必须是 http(s) URL: ${endpoint}`);
+  const maxTokens = settings.maxTokens ?? 2000;
   if (settings.protocol === 'anthropic' || settings.protocol === 'anthropic-bedrock') {
     if (settings.protocol === 'anthropic-bedrock') {
       throw new Error('Bedrock 协议需要 AWS 签名，蒸馏暂不支持该 Provider');
     }
-    const res = await fetch(`${base}/v1/messages`, {
+    const res = await fetch(endpoint, {
       method: 'POST',
       headers: {
         'content-type': 'application/json',
@@ -52,7 +57,7 @@ export async function callLlm(settings: {
       },
       body: JSON.stringify({
         model: settings.model,
-        max_tokens: settings.maxTokens ?? 2000,
+        max_tokens: maxTokens,
         messages: [{ role: 'user', content: settings.prompt }],
       }),
       signal: AbortSignal.timeout(120_000),
@@ -61,27 +66,34 @@ export async function callLlm(settings: {
     const data = (await res.json()) as { content?: { text?: string }[] };
     return data.content?.map((c) => c.text ?? '').join('') ?? '';
   }
-  // openai / openai-responses
-  const path = settings.protocol === 'openai-responses' ? '/v1/responses' : '/v1/chat/completions';
-  const res = await fetch(`${base}${path}`, {
+  // openai (Chat Completions) / openai-responses. Each protocol gets its own request body.
+  const responses = settings.protocol === 'openai-responses';
+  const res = await fetch(endpoint, {
     method: 'POST',
     headers: {
       'content-type': 'application/json',
       authorization: `Bearer ${settings.apiKey ?? ''}`,
     },
-    body: JSON.stringify({
-      model: settings.model,
-      max_output_tokens: settings.maxTokens ?? 2000,
-      input: settings.prompt,
-    }),
+    body: JSON.stringify(
+      responses
+        ? { model: settings.model, max_output_tokens: maxTokens, input: settings.prompt }
+        : { model: settings.model, max_tokens: maxTokens, messages: [{ role: 'user', content: settings.prompt }] }
+    ),
     signal: AbortSignal.timeout(120_000),
   });
   if (!res.ok) throw new Error(`LLM HTTP ${res.status}: ${(await res.text()).slice(0, 300)}`);
   const data = (await res.json()) as {
+    output?: { type?: string; content?: { type?: string; text?: string }[] }[];
     output_text?: string;
     choices?: { message?: { content?: string } }[];
   };
-  return data.output_text ?? data.choices?.[0]?.message?.content ?? '';
+  if (!responses) return data.choices?.[0]?.message?.content ?? '';
+  // `output_text` is an SDK convenience; the raw Responses API returns `output` items.
+  if (typeof data.output_text === 'string') return data.output_text;
+  return (data.output ?? [])
+    .flatMap((item) => item.content ?? [])
+    .map((part) => part.text ?? '')
+    .join('');
 }
 
 const MAX_CANDIDATES = 5;
@@ -102,12 +114,14 @@ export function buildDistillPrompt(ctx: DistillContext): string {
 
 /** Parse the model output into candidates (tolerant, capped). */
 export function parseDistillOutput(text: string): DistillCandidate[] {
-  const start = text.indexOf('[');
-  const end = text.lastIndexOf(']');
+  // Reasoning models served through Chat Completions may inline their thinking.
+  const answer = text.replace(/<think>[\s\S]*?(?:<\/think>|$)/gi, '');
+  const start = answer.indexOf('[');
+  const end = answer.lastIndexOf(']');
   if (start === -1 || end === -1 || end <= start) return [];
   let parsed: unknown;
   try {
-    parsed = JSON.parse(text.slice(start, end + 1));
+    parsed = JSON.parse(answer.slice(start, end + 1));
   } catch {
     return [];
   }

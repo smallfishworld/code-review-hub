@@ -3,6 +3,8 @@ import { existsSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { matchSuppressions } from '../memory/suppressFilter.js';
 import type { FeedbackVerdict } from '../memory/feedback.js';
+import type { PiStats } from '../engines/pi/contracts.js';
+import { validatePiReport } from '../engines/pi/piTools.js';
 import type { NormalizedReport } from '../engines/types.js';
 
 /**
@@ -98,6 +100,7 @@ export interface StoredReport {
 }
 
 export interface CompletedReviewReport extends NormalizedReport {
+  piStats?: PiStats;
   rawPath: string;
   engineName: string;
 }
@@ -189,8 +192,16 @@ export class ReportService {
     }
 
     try {
+      const engine = this.db.prepare(
+        'SELECT e.name, e.kind FROM task t JOIN engine e ON e.id = t.engine_id WHERE t.id = ?'
+      ).get(taskId) as { name: string; kind: string } | undefined;
+      if (engine?.kind === 'pi') {
+        return this.indexNormalizedReport(taskId, {
+          ...validatePiReport(JSON.parse(raw)), rawPath, engineName: engine.name,
+        });
+      }
       const parsed = parseOcrReport(raw);
-      const engineName = this.engineNameOf(taskId);
+      const engineName = engine?.name ?? null;
       this.upsert(taskId, rawPath, parsed.summary, parsed.comments.length, true, parsed.comments, engineName);
       this.updateSuppressedCount(taskId);
       return this.get(taskId);

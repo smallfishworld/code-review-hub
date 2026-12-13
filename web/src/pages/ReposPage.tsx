@@ -1,6 +1,6 @@
 import { useEffect, useId, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { api, type Provider, type Repo } from '../api/client';
+import { api, type Engine, type Provider, type Repo } from '../api/client';
 import { errorText, useApi, usePageTitle } from '../api/hooks';
 import { usePermission } from '../auth/AuthContext';
 import { useConfirm } from '../components/ConfirmDialog';
@@ -17,6 +17,7 @@ interface FormState {
   reviewConcurrency: string;
   /** Ordered model pool; empty = inherit the global default. */
   providerIds: number[];
+  engineId: number | null;
   enabled: boolean;
 }
 
@@ -31,6 +32,7 @@ const emptyForm: FormState = {
   branch: 'main',
   reviewConcurrency: String(DEFAULT_REVIEW_CONCURRENCY),
   providerIds: [],
+  engineId: null,
   enabled: true,
 };
 
@@ -40,6 +42,7 @@ export function ReposPage() {
   const canEdit = usePermission('repo:edit');
   const repos = useApi(() => api.get<Repo[]>('/api/repos'));
   const providers = useApi(() => api.get<Provider[]>('/api/providers'));
+  const engines = useApi(() => api.get<Engine[]>('/api/engines'));
   const flash = useFlash();
   const confirm = useConfirm();
   const [form, setForm] = useState<FormState>(emptyForm);
@@ -69,11 +72,13 @@ export function ReposPage() {
     reviewConcurrencyHint: useId(),
     provider: useId(),
     providerHint: useId(),
+    engine: useId(),
     enabled: useId(),
     hint: useId(),
     error: useId(),
   };
   const defaultProvider = providers.data?.find((provider) => provider.isDefault) ?? providers.data?.[0];
+  const selectableEngines = engines.data?.filter((engine) => engine.enabled && engine.capabilities) ?? [];
   const unavailableProviderIds =
     providers.data === null
       ? []
@@ -96,6 +101,7 @@ export function ReposPage() {
       branch: repo.branch ?? 'main',
       reviewConcurrency: String(repo.reviewConcurrency ?? DEFAULT_REVIEW_CONCURRENCY),
       providerIds: repo.providerIds ?? [],
+      engineId: repo.engineId ?? null,
       enabled: repo.enabled,
     });
     setFormError(null);
@@ -114,6 +120,7 @@ export function ReposPage() {
       branch: form.type === 'git' ? form.branch.trim() || 'main' : undefined,
       reviewConcurrency: Number(form.reviewConcurrency),
       providerIds: form.providerIds,
+      engineId: form.engineId,
       enabled: form.enabled,
     };
     try {
@@ -349,6 +356,17 @@ export function ReposPage() {
                 </div>
               ))}
             </fieldset>
+            <label htmlFor={ids.engine}>
+              {t('engine.repoSelector')}
+              <select id={ids.engine} value={form.engineId ?? ''} onChange={(e) => setForm({ ...form, engineId: e.target.value ? Number(e.target.value) : null })}>
+                <option value="">{t('engine.inheritGlobal')}</option>
+                {selectableEngines.map((engine) => (
+                  <option key={engine.id} value={engine.id}>{engine.name}{engine.isDefault ? ` · ${t('common.default')}` : ''}</option>
+                ))}
+                {form.engineId !== null && !selectableEngines.some((engine) => engine.id === form.engineId) && <option value={form.engineId}>{t('engine.unavailable', { id: form.engineId })}</option>}
+              </select>
+              <span className="muted small">{t('engine.repoHint')}</span>
+            </label>
             {providers.loading && (
               <p className="muted small" role="status">
                 {t('repos.form.providerLoading')}

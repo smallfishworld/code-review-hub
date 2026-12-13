@@ -64,7 +64,7 @@ export class EngineExecutor {
     } catch (err) {
       const msg = err instanceof EngineResolveError ? err.message : String(err);
       this.opts.logs?.error('task', `#${task.id} 引擎解析失败: ${msg}`);
-      return { exitCode: -1, error: msg };
+      return { exitCode: -1, error: msg, retryable: false };
     }
     if (!engine.capabilities.vcs.includes(auth.type)) {
       return { exitCode: -1, error: `引擎 ${engine.name} 不支持 ${auth.type} 仓库` };
@@ -74,7 +74,7 @@ export class EngineExecutor {
     if (!probe.ok) {
       const msg = `引擎 ${row.name} 不可用: ${probe.error ?? '未知原因'}`;
       this.opts.logs?.error('task', `#${task.id} ${msg}`);
-      return { exitCode: -1, error: msg };
+      return { exitCode: -1, error: msg, retryable: false };
     }
     if (probe.degraded.length > 0) {
       this.opts.logs?.info(
@@ -89,7 +89,7 @@ export class EngineExecutor {
       changes = await engine.prepare(context);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      return { exitCode: -1, error: msg };
+      return { exitCode: -1, error: msg, retryable: row.kind === 'pi' ? false : undefined };
     }
     signal.throwIfAborted();
 
@@ -158,7 +158,7 @@ export class EngineExecutor {
         const normalized = engine.normalize(readFileSync(reportPath, 'utf8'));
         const rawPath = join(reportsDir, `${task.id}.json`);
         renameSync(reportPath, rawPath);
-        return { exitCode: 0, report: { rawPath, engineName: engine.name, ...normalized } };
+        return { exitCode: 0, report: { rawPath, engineName: engine.name, ...normalized, piStats: result.piStats } };
       } catch (err) {
         const reason = err instanceof Error ? err.message : String(err);
         return { exitCode: -1, error: `评审报告无效: ${reason}` };
