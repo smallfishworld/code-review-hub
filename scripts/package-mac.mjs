@@ -140,7 +140,10 @@ function findOcrBin() {
   return candidates.find((p) => existsSync(p)) ?? null;
 }
 
-const ocrBin = findOcrBin();
+const explicitOcr = opt('--ocr-bin', '');
+if (flag('--ocr-bin') && (!explicitOcr || explicitOcr.startsWith('--'))) fail('--ocr-bin requires a path');
+const ocrBin = explicitOcr ? resolve(explicitOcr) : findOcrBin();
+if (explicitOcr && !existsSync(ocrBin)) fail(`Specified OCR binary does not exist: ${ocrBin}`);
 if (!ocrBin) {
   fail(
     `opencodereview (darwin-${ARCH}) not found. Install it first:\n` +
@@ -304,7 +307,7 @@ const readme = `# 代码评审平台（macOS 免安装包 v${pkgVersion}，${ARC
 | \`server/\` | 平台服务端（已编译） |
 | \`web/dist/\` | Web 控制台（由服务端直接托管） |
 | \`node_modules/\` | 生产依赖（已裁剪为 darwin 预编译） |
-| \`vendor/ocr/ocr\` | ocr 评审 CLI（open-code-review v1.14.5-svn.1，darwin-${ARCH}） |
+| \`vendor/ocr/ocr\` | ocr 评审 CLI（darwin-${ARCH}） |
 | \`node_modules/@colbymchenry/\` | 内置 CodeGraph MCP 与本地索引运行时 |
 | \`start.sh\` | 终端 / launchd 启动脚本 |
 | \`start.command\` | Finder 双击启动 |

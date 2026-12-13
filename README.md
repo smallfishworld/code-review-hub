@@ -42,6 +42,8 @@
 
 ### 安装 `ocr`
 
+Hub v0.2.2 的便携包已内置 [OCR v1.14.5-svn.2](https://github.com/smallfishworld/open-code-review-svn/releases/tag/v1.14.5-svn.2)。以下 npm 命令适用于从源码安装 Hub 的场景。
+
 ```bash
 npm install -g @smallfishworld/open-code-review-svn@1.14.5-svn.1
 ocr --version    # 期望输出 open-code-review v1.14.5-svn.1 ...
