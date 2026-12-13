@@ -5,6 +5,18 @@ When preparing a new release, add a `## [X.Y.Z] - YYYY-MM-DD` section with `### 
 
 ---
 
+## [0.2.2] - 2026-12-13
+
+### English
+
+- Bundle OpenCodeReview SVN v1.14.5-svn.2 with its SVN history-read improvements in all five portable packages. Builds use SHA-256-pinned GitHub Release binaries rather than depending on npm publication.
+- Check the bundled OCR digest and version before uploading each package. Pi Agent and existing engine settings are unchanged.
+
+### 简体中文
+
+- 五个便携包内置 OpenCodeReview SVN v1.14.5-svn.2，带上 SVN 历史读取优化。打包从 GitHub Release 下载并校验固定的 SHA-256，不依赖该版本已发布到 npm。
+- 上传前核验包内 OCR 的 SHA-256 和版本，Pi Agent 与已有引擎配置不变。
+
 ## [0.2.1] - 2026-12-13
 
 ### English

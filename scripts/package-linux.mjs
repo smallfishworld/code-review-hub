@@ -134,7 +134,10 @@ function findOcrBin() {
   return candidates.find((p) => existsSync(p)) ?? null;
 }
 
-const ocrBin = findOcrBin();
+const explicitOcr = opt('--ocr-bin', '');
+if (flag('--ocr-bin') && (!explicitOcr || explicitOcr.startsWith('--'))) fail('--ocr-bin requires a path');
+const ocrBin = explicitOcr ? resolve(explicitOcr) : findOcrBin();
+if (explicitOcr && !existsSync(ocrBin)) fail(`Specified OCR binary does not exist: ${ocrBin}`);
 if (!ocrBin) {
   fail(
     `opencodereview (linux-${ARCH}) not found. Install it first:\n` +

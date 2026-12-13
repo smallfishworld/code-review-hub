@@ -26,7 +26,6 @@ permissions:
 
 env:
   NODE_VERSION: "22.23.5"
-  OCR_PACKAGE: "@smallfishworld/open-code-review-svn@1.14.5-svn.1"
 
 jobs:
   prepare:
@@ -38,14 +37,21 @@ jobs:
       prerelease: ${{ steps.meta.outputs.prerelease }}
       draft: ${{ steps.meta.outputs.draft }}
     steps:
+      - name: Checkout release source
+        uses: actions/checkout@v4
+
       - name: Resolve tag and version
         id: meta
         shell: bash
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+          INPUT_DRAFT: ${{ inputs.draft }}
+          INPUT_PRERELEASE: ${{ inputs.prerelease }}
         run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            TAG="${{ inputs.tag }}"
-            DRAFT="${{ inputs.draft }}"
-            PRERELEASE="${{ inputs.prerelease }}"
+          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
+            TAG="$INPUT_TAG"
+            DRAFT="$INPUT_DRAFT"
+            PRERELEASE="$INPUT_PRERELEASE"
           else
             TAG="${GITHUB_REF_NAME}"
             DRAFT="false"
@@ -55,7 +61,23 @@ jobs:
               PRERELEASE="false"
             fi
           fi
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "Invalid release tag"
+            exit 1
+          fi
           VERSION="${TAG#v}"
+          if [[ "$(node -p "require('./package.json').version")" != "$VERSION" ]]; then
+            echo "Release tag does not match package.json version"
+            exit 1
+          fi
+          EXISTING=$(git ls-remote origin "refs/tags/$TAG" "refs/tags/$TAG^{}")
+          if [[ -n "$EXISTING" ]]; then
+            TAG_SHA=$(printf '%s\n' "$EXISTING" | tail -n 1 | cut -f1)
+            if [[ "$TAG_SHA" != "$GITHUB_SHA" ]]; then
+              echo "Release tag does not match the checked-out commit"
+              exit 1
+            fi
+          fi
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
           echo "prerelease=${PRERELEASE}" >> "$GITHUB_OUTPUT"
@@ -165,13 +187,26 @@ jobs:
       - name: Verify SQLite native binding
         run: node -e "const Database = require('better-sqlite3'); const db = new Database(':memory:'); db.close()"
 
-      - name: Install ocr CLI globally
-        run: npm install -g ${{ env.OCR_PACKAGE }}
+      - name: Fetch pinned OCR release binary
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          OCR_BIN="release-ocr/ocr"
+          if [[ "$TARGET" == "win-x64" ]]; then OCR_BIN="$OCR_BIN.exe"; fi
+          node scripts/release-ocr.mjs fetch "$TARGET" "$OCR_BIN"
+          echo "OCR_BIN=$OCR_BIN" >> "$GITHUB_ENV"
 
       - name: Build portable package
         shell: bash
         run: |
-          node ${{ matrix.script }} ${{ matrix.extra_args }} --version "${{ needs.prepare.outputs.version }}" --out release-out
+          node ${{ matrix.script }} ${{ matrix.extra_args }} --version "${{ needs.prepare.outputs.version }}" --out release-out --ocr-bin "$OCR_BIN"
+
+      - name: Verify bundled OCR
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+        run: node scripts/release-ocr.mjs verify "$TARGET" "release-out/code-review-hub/vendor/ocr/${OCR_BIN##*/}"
 
       - name: Upload package artifact
         uses: actions/upload-artifact@v4

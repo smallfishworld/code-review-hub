@@ -139,7 +139,10 @@ function findOcrExe() {
   return candidates.find((p) => existsSync(p)) ?? null;
 }
 
-const ocrExe = findOcrExe();
+const explicitOcr = opt('--ocr-bin', '');
+if (flag('--ocr-bin') && (!explicitOcr || explicitOcr.startsWith('--'))) fail('--ocr-bin requires a path');
+const ocrExe = explicitOcr ? resolve(explicitOcr) : findOcrExe();
+if (explicitOcr && !existsSync(ocrExe)) fail(`Specified OCR binary does not exist: ${ocrExe}`);
 if (!ocrExe) {
   fail(
     'opencodereview.exe not found. Install it first:\n' +
@@ -271,7 +274,7 @@ const readme = `# 代码评审平台（Windows 免安装包 v${pkgVersion}）
 | \`server/\` | 平台服务端（已编译） |
 | \`web/dist/\` | Web 控制台（由服务端直接托管） |
 | \`node_modules/\` | 生产依赖（已裁剪为 win32-x64） |
-| \`vendor/ocr/ocr.exe\` | ocr 评审 CLI（open-code-review v1.14.5-svn.1） |
+| \`vendor/ocr/ocr.exe\` | ocr 评审 CLI |
 | \`node_modules/@colbymchenry/\` | 内置 CodeGraph MCP 与本地索引运行时 |
 | \`vendor/svn/bin/\` | 便携版 SVN 1.14.5${WITH_SVN ? '' : '（本包未内置，需自行安装 SVN >= 1.9 并加入 PATH）'} |
 | \`data/\` | 首次启动自动创建：数据库、密钥、工作副本、报告 |
