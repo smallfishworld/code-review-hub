@@ -353,26 +353,29 @@ export class ReportService {
   /**
    * Issue list for a task's report. Suppressed issues are hidden by default
    * (报告视图与通知不含被抑制条目); report detail passes includeSuppressed.
+   * Report views sort by severity; other callers keep the original issue order.
    */
   issues(
     taskId: number,
-    opts: { includeSuppressed?: boolean } = {}
+    opts: { includeSuppressed?: boolean; sortBySeverity?: boolean } = {}
   ): StoredIssue[] {
     const row = this.db.prepare('SELECT id FROM report WHERE task_id = ?').get(taskId) as
       | { id: number }
       | undefined;
     if (!row) return [];
-    const rows = (
-      opts.includeSuppressed
-        ? this.db
-            .prepare('SELECT * FROM report_issue WHERE report_id = ? ORDER BY id')
-            .all(row.id)
-        : this.db
-            .prepare(
-              'SELECT * FROM report_issue WHERE report_id = ? AND suppressed = 0 ORDER BY id'
-            )
-            .all(row.id)
-    ) as Record<string, unknown>[];
+    const visibleOnly = opts.includeSuppressed ? '' : ' AND suppressed = 0';
+    const severityOrder = opts.sortBySeverity
+      ? `CASE lower(trim(severity))
+          WHEN 'critical' THEN 0
+          WHEN 'high' THEN 1
+          WHEN 'medium' THEN 2
+          WHEN 'low' THEN 3
+          ELSE 4
+        END, `
+      : '';
+    const rows = this.db
+      .prepare(`SELECT * FROM report_issue WHERE report_id = ?${visibleOnly} ORDER BY ${severityOrder}id`)
+      .all(row.id) as Record<string, unknown>[];
     return rows.map((r) => ({
       id: r.id as number,
       file: (r.file as string | null) ?? null,
@@ -425,7 +428,7 @@ export class ReportService {
         },
       ])
     );
-    const all = this.issues(taskId, { includeSuppressed: true }).map((issue) => {
+    const all = this.issues(taskId, { includeSuppressed: true, sortBySeverity: true }).map((issue) => {
       const feedback = feedbackByIssue.get(issue.id);
       return feedback ? { ...issue, feedback } : issue;
     });

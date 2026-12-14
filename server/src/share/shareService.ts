@@ -164,7 +164,7 @@ export class ShareService {
     );
 
     const issues = report
-      ? (this.reports.issues(taskId) ?? []).map((i) => ({
+      ? this.reports.issues(taskId, { sortBySeverity: true }).map((i) => ({
           id: i.id,
           file: i.file,
           line: i.line,

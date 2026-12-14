@@ -77,6 +77,45 @@ function addSvnRepo(): number {
   return Number(info.lastInsertRowid);
 }
 
+it('serves stored report issues from highest to lowest severity, preserving ties and feedback groups', async () => {
+  const repoId = addSvnRepo();
+  const taskId = Number(db.prepare(
+    "INSERT INTO task (repo_id, node, trigger, status) VALUES (?, '42', 'manual', 'succeeded')"
+  ).run(repoId).lastInsertRowid);
+  const rawPath = join(dir, 'historical-report.json');
+  const raw = '{"comments":[]}';
+  writeFileSync(rawPath, raw);
+  const reportId = Number(db.prepare(
+    'INSERT INTO report (task_id, issue_count, raw_path, parsed_ok) VALUES (?, 9, ?, 1)'
+  ).run(taskId, rawPath).lastInsertRowid);
+  const insert = db.prepare(
+    'INSERT INTO report_issue (report_id, description, severity, suppressed) VALUES (?, ?, ?, ?)'
+  );
+  insert.run(reportId, 'unrated', null, 0);
+  insert.run(reportId, 'low', 'low', 0);
+  insert.run(reportId, 'first high', ' HIGH ', 0);
+  insert.run(reportId, 'medium', 'medium', 0);
+  insert.run(reportId, 'suppressed low', 'low', 1);
+  insert.run(reportId, 'critical', 'critical', 0);
+  insert.run(reportId, 'second high', 'high', 0);
+  insert.run(reportId, 'legacy severity', 'warning', 0);
+  insert.run(reportId, 'suppressed high', 'high', 1);
+
+  const response = await app.inject({ method: 'GET', url: `/api/tasks/${taskId}/report` });
+  expect(response.statusCode).toBe(200);
+  const detail = response.json<{
+    issues: { description: string; severity: string | null }[];
+    suppressedIssues: { description: string }[];
+    raw: string;
+  }>();
+  expect(detail.issues.map(i => i.description)).toEqual([
+    'critical', 'first high', 'second high', 'medium', 'low', 'unrated', 'legacy severity',
+  ]);
+  expect(detail.issues[1].severity).toBe(' HIGH ');
+  expect(detail.suppressedIssues.map(i => i.description)).toEqual(['suppressed high', 'suppressed low']);
+  expect(detail.raw).toBe(raw);
+});
+
 /** Local file:// SVN repo with one revision per entry. */
 function makeSvnRepo(commits: { author: string; file: string }[]): {
   url: string;
