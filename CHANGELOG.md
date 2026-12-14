@@ -5,6 +5,16 @@ When preparing a new release, add a `## [X.Y.Z] - YYYY-MM-DD` section with `### 
 
 ---
 
+## [0.2.3] - 2026-12-14
+
+### English
+
+- Sort findings by severity in review details and shared reports: Critical, High, Medium, Low, then unrated or unrecognized. Findings with the same severity keep their original order, including in existing reports.
+
+### 简体中文
+
+- 评审详情与分享报告的缺陷按严重、高、中、低排序，无级别或无法识别的排在末尾。同级保留原顺序，历史报告也适用。
+
 ## [0.2.2] - 2026-12-13
 
 ### English

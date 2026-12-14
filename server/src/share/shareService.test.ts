@@ -205,11 +205,11 @@ describe('share routes with auth guard + memory feedback', () => {
       const reportId = Number(rInfo.lastInsertRowid);
       const insertIssue = db.prepare(
         `INSERT INTO report_issue (report_id, file, line, severity, category, description)
-         VALUES (?, ?, ?, 'high', 'bug', ?)`
+         VALUES (?, ?, ?, ?, 'bug', ?)`
       );
-      const fpIssueId = Number(insertIssue.run(reportId, 'src/fp.ts', 10, '误报缺陷').lastInsertRowid);
-      const fixedIssueId = Number(insertIssue.run(reportId, 'src/fix.ts', 20, '已修复缺陷').lastInsertRowid);
-      const wfIssueId = Number(insertIssue.run(reportId, 'src/wf.ts', 30, '不修复缺陷').lastInsertRowid);
+      const fpIssueId = Number(insertIssue.run(reportId, 'src/fp.ts', 10, 'low', '误报缺陷').lastInsertRowid);
+      const fixedIssueId = Number(insertIssue.run(reportId, 'src/fix.ts', 20, 'critical', '已修复缺陷').lastInsertRowid);
+      const wfIssueId = Number(insertIssue.run(reportId, 'src/wf.ts', 30, 'high', '不修复缺陷').lastInsertRowid);
 
       const token = share.service.ensure(tid).token;
 
@@ -219,7 +219,9 @@ describe('share routes with auth guard + memory feedback', () => {
       // 分享接口免登录可访问
       const getRes = await app.inject({ method: 'GET', url: `/api/share/${token}/report` });
       expect(getRes.statusCode).toBe(200);
-      expect((getRes.json() as { issues: unknown[] }).issues).toHaveLength(3);
+      expect(getRes.json<{ issues: { id: number }[] }>().issues.map(i => i.id)).toEqual([
+        fixedIssueId, wfIssueId, fpIssueId,
+      ]);
 
       // 1. 误报 -> suppression（带匿名操作人姓名与客户端设备信息）
       const fpRes = await app.inject({
