@@ -4,6 +4,7 @@ import { useAuth } from '../auth/AuthContext';
 import { errorText, usePageTitle } from '../api/hooks';
 import { PasswordInput } from '../components/PasswordInput';
 import { LanguageSwitcher, useI18n } from '../i18n';
+import { ThemeToggle } from '../theme';
 
 function safeReturnPath(state: unknown): string {
   const raw = (state as { from?: unknown } | null)?.from;
@@ -56,10 +57,13 @@ export function LoginPage() {
 
   return (
     <div className="login-wrap">
-      <LanguageSwitcher className="login-lang" />
+      <div className="login-toolbar">
+        <ThemeToggle compact />
+        <LanguageSwitcher />
+      </div>
       <form className="card login-card" onSubmit={submit} aria-labelledby="login-title">
         <div className="login-brand">
-          <img className="brand-mark" src="/logo.png" alt="" aria-hidden="true" width={44} height={44} />
+          <img className="brand-mark" src="/mark.svg" alt="" aria-hidden="true" width={44} height={44} />
           <div>
             <h1 id="login-title">{t('app.name')}</h1>
             <p className="muted small">{t('login.promptRequired')}</p>
@@ -95,8 +99,15 @@ export function LoginPage() {
             {error}
           </div>
         )}
-        <button className="primary" type="submit" disabled={busy}>
+        <button className="primary login-submit" type="submit" disabled={busy} aria-busy={busy}>
           {busy ? t('login.submitting') : t('login.submit')}
+          {busy ? (
+            <span className="spinner" aria-hidden="true" />
+          ) : (
+            <svg width="17" height="17" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+              <path d="M3 10h13m-5-5 5 5-5 5" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+          )}
         </button>
         {status?.registrationEnabled && (
           <div className="login-footer-link">

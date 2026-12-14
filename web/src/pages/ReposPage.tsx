@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api, type Engine, type Provider, type Repo } from '../api/client';
 import { errorText, useApi, usePageTitle } from '../api/hooks';
@@ -50,6 +50,7 @@ export function ReposPage() {
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [retryingId, setRetryingId] = useState<number | null>(null);
+  const nameInput = useRef<HTMLInputElement>(null);
 
   const hasPending = repos.data?.some(
     (r) => r.initStatus === 'pending' || r.initStatus === 'preparing'
@@ -88,6 +89,7 @@ export function ReposPage() {
     setEditingId(null);
     setForm(emptyForm);
     setFormError(null);
+    nameInput.current?.focus();
   };
 
   const startEdit = (repo: Repo) => {
@@ -105,6 +107,7 @@ export function ReposPage() {
       enabled: repo.enabled,
     });
     setFormError(null);
+    nameInput.current?.focus();
   };
 
   const save = async (e: React.FormEvent) => {
@@ -211,6 +214,9 @@ export function ReposPage() {
         </div>
         {canEdit && (
           <button type="button" className="secondary" onClick={startCreate}>
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path d="M8 2.5v11M2.5 8h11" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+            </svg>
             {t('repos.addButton')}
           </button>
         )}
@@ -222,7 +228,7 @@ export function ReposPage() {
           <h2 id="repo-form-title">
             {editingId === null ? t('repos.form.createTitle') : t('repos.form.editTitle')}
           </h2>
-          <form className="form" onSubmit={save} aria-describedby={ids.hint}>
+          <form className="form repo-form" onSubmit={save} aria-describedby={ids.hint}>
             <div className="two-col">
               <label htmlFor={ids.type}>
                 {t('common.type')}
@@ -258,6 +264,7 @@ export function ReposPage() {
               {t('common.name')}
               <input
                 id={ids.name}
+                ref={nameInput}
                 value={form.name}
                 onChange={(e) => setForm({ ...form, name: e.target.value })}
                 placeholder={t('repos.form.namePlaceholder')}
@@ -402,7 +409,8 @@ export function ReposPage() {
               </div>
             )}
             <div className="actions">
-              <button className="primary" type="submit" disabled={saving}>
+              <button className="primary" type="submit" disabled={saving} aria-busy={saving}>
+                {saving && <span className="spinner" aria-hidden="true" />}
                 {saving ? t('repos.form.saving') : t('common.save')}
               </button>
               {editingId !== null && (
@@ -418,18 +426,35 @@ export function ReposPage() {
         </section>
         )}
 
-        <section className="card grow" aria-labelledby="repo-list-title">
-          <h2 id="repo-list-title">{t('repos.list.title')}</h2>
+        <section className="card grow repo-list" aria-labelledby="repo-list-title">
+          <h2 id="repo-list-title">
+            {t('repos.list.title')}
+            {repos.data && <span className="repo-count">{repos.data.length}</span>}
+          </h2>
           {repos.loading && <p className="muted">{t('common.loading')}</p>}
           {repos.error && (
             <div className="alert error" role="alert">
               {repos.error}
             </div>
           )}
-          {repos.data && repos.data.length === 0 && <p className="muted">{t('repos.list.empty')}</p>}
+          {repos.data?.length === 0 && (
+            <p className="repo-empty">
+              <svg width="64" height="52" viewBox="0 0 64 52" fill="none" stroke="currentColor"
+                strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M8 40V12a4 4 0 0 1 4-4h14l5 6h21a4 4 0 0 1 4 4v22a4 4 0 0 1-4 4H12a4 4 0 0 1-4-4Z" fill="var(--surface-subtle)" />
+                <g stroke="var(--accent)">
+                  <circle cx="26" cy="24" r="2.5" />
+                  <circle cx="26" cy="36" r="2.5" />
+                  <circle cx="38" cy="24" r="2.5" />
+                  <path d="M26 26.5v7m12-7c0 6-12 1-12 7" />
+                </g>
+              </svg>
+              {t('repos.list.empty')}
+            </p>
+          )}
           {repos.data && repos.data.length > 0 && (
             <div className="table-wrap">
-              <table className="table">
+              <table className="table repo-table">
                 <caption className="visually-hidden">{t('repos.list.caption')}</caption>
                 <thead>
                   <tr>
@@ -446,7 +471,7 @@ export function ReposPage() {
                 </thead>
                 <tbody>
                   {repos.data.map((repo) => (
-                    <tr key={repo.id}>
+                    <tr key={repo.id} className={editingId === repo.id ? 'row-editing' : undefined}>
                       <td>
                         <span className="cell-title">{repo.name}</span>
                         <span className="cell-sub mono" title={repo.url}>
@@ -456,11 +481,16 @@ export function ReposPage() {
                       <td>
                         <span className={`tag ${repo.type}`}>{repo.type.toUpperCase()}</span>
                       </td>
-                      <td className="nowrap">{repo.type === 'git' ? repo.branch : '—'}</td>
+                      <td className="repo-branch">
+                        <span className="repo-label" aria-hidden="true">{t('repos.list.colBranch')}</span>
+                        {repo.type === 'git' ? repo.branch : '—'}
+                      </td>
                       <td className="nowrap">
+                        <span className="repo-label" aria-hidden="true">{t('repos.list.colCredential')}</span>
                         {repo.hasCredential ? t('repos.list.configured') : '—'}
                       </td>
                       <td className="nowrap">
+                        <span className="repo-label" aria-hidden="true">{t('repos.list.colInit')}</span>
                         {repo.initStatus === 'preparing' || repo.initStatus === 'pending' ? (
                           <span className="tag preparing">
                             <span className="spinner" aria-hidden="true" />
@@ -488,7 +518,7 @@ export function ReposPage() {
                           <span className="tag succeeded">{t('repos.list.initReady')}</span>
                         )}
                       </td>
-                      <td className="nowrap">
+                      <td className="nowrap repo-state">
                         <span className={repo.enabled ? 'dot ok' : 'dot off'} />
                         {repo.enabled ? t('common.enabled') : t('common.disabled')}
                       </td>

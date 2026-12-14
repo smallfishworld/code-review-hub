@@ -6,6 +6,7 @@ import { ConfirmProvider } from './components/ConfirmDialog';
 import { FlashProvider } from './components/Toast';
 import { Layout } from './components/Layout';
 import { I18nProvider } from './i18n';
+import { ThemeProvider } from './theme';
 import { LoginPage } from './pages/LoginPage';
 import { RegisterPage } from './pages/RegisterPage';
 import { AccountPage } from './pages/AccountPage';
@@ -30,10 +31,11 @@ const EnginesPage = lazy(async () => ({
 export default function App() {
   return (
     <I18nProvider>
-      <AuthProvider>
-        <FlashProvider>
-          <ConfirmProvider>
-            <BrowserRouter>
+      <ThemeProvider>
+        <AuthProvider>
+          <FlashProvider>
+            <ConfirmProvider>
+              <BrowserRouter>
               <Routes>
                 <Route path="/login" element={<LoginPage />} />
                 <Route path="/register" element={<RegisterPage />} />
@@ -116,10 +118,11 @@ export default function App() {
                 </Route>
                 <Route path="*" element={<Navigate to="/repos" replace />} />
               </Routes>
-            </BrowserRouter>
-          </ConfirmProvider>
-        </FlashProvider>
-      </AuthProvider>
+              </BrowserRouter>
+            </ConfirmProvider>
+          </FlashProvider>
+        </AuthProvider>
+      </ThemeProvider>
     </I18nProvider>
   );
 }

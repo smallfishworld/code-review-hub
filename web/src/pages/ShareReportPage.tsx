@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { useFlash } from '../components/Toast';
+import { ThemeToggle } from '../theme';
 import { copyText } from '../utils/clipboard';
 
 /**
@@ -300,6 +301,9 @@ function ShareReportView({ token }: { token: string }) {
         <div className="share-shell">
           <header className="share-head">
             <h1>代码评审报告</h1>
+            <div className="share-head-right">
+              <ThemeToggle />
+            </div>
           </header>
           <section className="card">
             <div className="alert warn">{error}</div>
@@ -366,6 +370,7 @@ function ShareReportView({ token }: { token: string }) {
                     : `${stats.total} 条意见`}
               </span>
             )}
+            <ThemeToggle />
             <button
               type="button"
               className="secondary small"

@@ -5,6 +5,7 @@ import { errorText, usePageTitle } from '../api/hooks';
 import { useAuth } from '../auth/AuthContext';
 import { PasswordInput } from '../components/PasswordInput';
 import { LanguageSwitcher, useI18n } from '../i18n';
+import { ThemeToggle } from '../theme';
 
 export function RegisterPage() {
   const { t } = useI18n();
@@ -56,10 +57,13 @@ export function RegisterPage() {
 
   return (
     <div className="login-wrap">
-      <LanguageSwitcher className="login-lang" />
+      <div className="login-toolbar">
+        <ThemeToggle compact />
+        <LanguageSwitcher />
+      </div>
       <div className="card login-card">
         <div className="login-brand">
-          <img className="brand-mark" src="/logo.png" alt="" aria-hidden="true" width={44} height={44} />
+          <img className="brand-mark" src="/mark.svg" alt="" aria-hidden="true" width={44} height={44} />
           <div>
             <h1>{t('app.name')}</h1>
             <p className="muted small">提交账号注册申请，管理员审批通过后即可登录</p>

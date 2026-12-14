@@ -1,8 +1,9 @@
-import type { ReactNode } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import type { Permission } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
 import { useI18n, type MessageKey } from '../i18n';
+import { ThemeToggle } from '../theme';
 
 interface NavItem {
   to: string;
@@ -168,6 +169,11 @@ export function Layout() {
   const { t } = useI18n();
   const navigate = useNavigate();
   const location = useLocation();
+  const menuButton = useRef<HTMLButtonElement>(null);
+  const [openAt, setOpenAt] = useState<string | null>(null);
+  const menuOpen = openAt === location.key;
+  // Discard the previous entry so navigating back keeps the menu closed.
+  if (openAt !== null && !menuOpen) setOpenAt(null);
 
   const doLogout = async () => {
     await logout();
@@ -191,15 +197,47 @@ export function Layout() {
       <a href="#main-content" className="skip-link">
         {t('nav.skipToContent')}
       </a>
-      <aside className="sidebar">
+      <aside
+        className="sidebar"
+        data-menu-open={menuOpen}
+        onKeyDown={(event) => {
+          if (event.key === 'Escape' && menuOpen) {
+            setOpenAt(null);
+            menuButton.current?.focus();
+          }
+        }}
+      >
         <div className="brand">
-          <img className="brand-mark" src="/logo.png" alt="" aria-hidden="true" width={32} height={32} />
+          <img className="brand-mark" src="/mark.svg" alt="" aria-hidden="true" width={32} height={32} />
           <div className="brand-text">
             <span className="brand-title">code-review-hub</span>
             <span className="brand-sub">{t('app.subtitle')}</span>
           </div>
+          <button
+            type="button"
+            className="menu-toggle"
+            ref={menuButton}
+            aria-label={t('nav.mainAria')}
+            aria-expanded={menuOpen}
+            aria-controls="main-nav account-nav"
+            onClick={() => setOpenAt(menuOpen ? null : location.key)}
+          >
+            <svg
+              width="20"
+              height="20"
+              viewBox="0 0 20 20"
+              stroke="currentColor"
+              strokeWidth="1.6"
+              strokeLinecap="round"
+              aria-hidden="true"
+            >
+              <path d="M3 5h14" />
+              <path d="M3 10h14" />
+              <path d="M3 15h14" />
+            </svg>
+          </button>
         </div>
-        <nav aria-label={t('nav.mainAria')} className="nav-groups">
+        <nav id="main-nav" aria-label={t('nav.mainAria')} className="nav-groups">
           {NAV_GROUPS.map((group) => {
             const visibleItems = group.items.filter((item) => !item.perm || can(item.perm));
             if (visibleItems.length === 0) return null;
@@ -228,7 +266,7 @@ export function Layout() {
             );
           })}
         </nav>
-        <div className="sidebar-bottom">
+        <div id="account-nav" className="sidebar-bottom">
           <div className="sidebar-footer">
             <Link to="/account" className="user-badge" title={t('nav.myAccount')}>
               <span className="user-avatar" aria-hidden="true">
@@ -236,9 +274,12 @@ export function Layout() {
               </span>
               <span className="user-name">{userName}</span>
             </Link>
-            <button type="button" className="link small" onClick={doLogout}>
-              {t('common.logout')}
-            </button>
+            <div className="sidebar-footer-actions">
+              <ThemeToggle compact />
+              <button type="button" className="link small" onClick={doLogout}>
+                {t('common.logout')}
+              </button>
+            </div>
           </div>
         </div>
       </aside>

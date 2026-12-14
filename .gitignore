@@ -24,11 +24,11 @@ docs/code-review-hub生产密钥.txt
 docs/code-review-hub生产-账号密钥信息.*
 
 # Local tool artifacts (Mimosa policy file .mimosa/security-policy.json IS tracked;
-# only runtime state is ignored)
-.mimosa/hook-state/
-.mimosa/finding-ledger/
-.mimosa/reports/
-.mimosa/history/
-.mimosa/hook-status/
+# only runtime state is ignored, at any depth — hooks also write under server/src)
+**/.mimosa/hook-state/
+**/.mimosa/finding-ledger/
+**/.mimosa/reports/
+**/.mimosa/history/
+**/.mimosa/hook-status/
 .codegraph/
 web/.mimosa/

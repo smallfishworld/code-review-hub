@@ -2,104 +2,169 @@
    Cascade order is declared once, here: reset < base < components < utilities. */
 @layer reset, base, components, utilities;
 
-:root {
-  /* Tier 1 — literal palette */
-  --violet-500: #6b3fd4;
-  --violet-600: #5a31bd;
-  --violet-300: #a98bf5;
-  --gray-25: #fbfbfd;
-  --gray-50: #f6f5f8;
-  --gray-100: #efedf3;
-  --gray-200: #e2e1e6;
-  --gray-400: #9c97a6;
-  --gray-600: #5b5563;
-  --gray-900: #14121a;
-  --green-500: #2ea043;
-  --green-600: #1a7f37;
-  --red-600: #cf222e;
-  --amber-600: #9a6700;
-  --blue-600: #0969da;
+:root,
+:root[data-theme='dark'] {
+  /* Default dark theme (independent of OS prefers-color-scheme):
+     obsidian smoked glass + sapphire-to-azure gradient. */
+  --blue-500: #2563eb;
+  --sky-400: #38bdf8;
+  --sky-500: #0ea5e9;
+  --gray-400: #86939f;
 
-  /* Tier 2 — semantic */
-  --text: var(--gray-600);
-  --text-h: var(--gray-900);
-  --bg: #ffffff;
-  --bg-subtle: #f5f4f8;
-  --surface: #ffffff;
-  --surface-subtle: #f8f7fb;
-  --border: var(--gray-200);
-  --border-strong: #cfcdd6;
-  --code-bg: var(--gray-50);
-  --accent: var(--violet-500);
-  --accent-hover: var(--violet-600);
-  --on-accent: #fff;
-  --accent-bg: color-mix(in srgb, var(--accent) 8%, transparent);
-  --accent-border: color-mix(in srgb, var(--accent) 45%, transparent);
-  --ok: var(--green-600);
-  --ok-bg: color-mix(in srgb, var(--green-500) 12%, transparent);
-  --danger: var(--red-600);
-  --danger-bg: color-mix(in srgb, var(--red-600) 10%, transparent);
-  --warn: var(--amber-600);
-  --info: var(--blue-600);
-  /* Report severity scale: critical needs a step above danger. */
-  --critical: #82071e;
-  --critical-bg: color-mix(in srgb, var(--critical) 12%, transparent);
-  --focus-ring: color-mix(in srgb, var(--accent) 70%, white);
+  --text: #c8d2de;
+  --text-h: #f1f5f9;
+  --muted: #8b9bb0;
+  --bg: #080b11;
+  --bg-subtle: #090d14;
+  --surface: rgb(15 21 31 / 74%);
+  --surface-solid: #111824;
+  --surface-subtle: rgb(22 31 45 / 70%);
+  --sidebar-bg: rgb(11 16 24 / 78%);
+  --login-card-bg: rgb(14 20 30 / 60%);
+  --border: rgb(148 184 230 / 13%);
+  --border-strong: rgb(148 184 230 / 22%);
+  --code-bg: #0b1018;
+  --accent: var(--sky-400);
+  --accent-hover: #7dd3fc;
+  --on-accent: #ffffff;
+  --accent-bg: rgb(56 189 248 / 12%);
+  --accent-border: rgb(56 189 248 / 36%);
+  --accent-gradient: linear-gradient(135deg, #2563eb 0%, #0284c7 56%, #0ea5e9 100%);
+  --accent-gradient-hover: linear-gradient(135deg, #3b82f6 0%, #0ea5e9 56%, #38bdf8 100%);
+  --accent-shadow: 0 4px 18px -4px rgb(14 165 233 / 44%), inset 0 1px 0 rgb(255 255 255 / 22%);
+  --glass-highlight: inset 0 1px 0 rgb(186 220 255 / 13%);
+  --blur-card: blur(14px) saturate(135%);
+  --blur-login: blur(20px) saturate(145%);
+  --blur-sidebar: blur(16px) saturate(135%);
+  --logo-glow: 0 0 22px rgb(59 130 246 / 24%);
+  --ambient-bg:
+    radial-gradient(62% 46% at 78% 0%, rgb(14 116 180 / 20%) 0%, transparent 68%),
+    radial-gradient(48% 42% at 14% 92%, rgb(29 78 216 / 16%) 0%, transparent 66%),
+    #090d14;
+  --login-ambient-bg:
+    radial-gradient(rgb(148 184 230 / 12%) 1px, transparent 1px) 0 0 / 24px 24px,
+    radial-gradient(54% 48% at 78% 12%, rgb(14 116 180 / 24%) 0%, transparent 66%),
+    radial-gradient(50% 46% at 16% 88%, rgb(29 78 216 / 22%) 0%, transparent 66%),
+    #090d14;
+  --ok: #34d399;
+  --danger: #f87171;
+  --danger-muted: #c27882;
+  --danger-fill: #dc2626;
+  --warn: #fbbf24;
+  --info: #38bdf8;
+  --critical: #fb7185;
+  --ok-bg: color-mix(in srgb, var(--ok) 10%, transparent);
+  --danger-bg: color-mix(in srgb, var(--danger) 10%, transparent);
+  --critical-bg: color-mix(in srgb, var(--critical) 13%, transparent);
 
-  /* Tier 3 — UI & layout tokens */
-  --sidebar-w: 252px;
+  --focus-ring: var(--accent);
+  --field-bg: rgb(9 13 20 / 78%);
+  --field-border: rgb(138 164 198 / 28%);
+  --field-hover: rgb(148 197 255 / 44%);
+  --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 14'%3E%3Cpath d='M3 5l4 4 4-4' stroke='%2386939f' fill='none' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  --control-hover: rgb(148 184 230 / 10%);
+  --shadow-sm: 0 2px 6px rgb(0 0 0 / 24%);
+  --shadow-md: 0 4px 12px rgb(0 0 0 / 30%), 0 18px 44px -12px rgb(0 0 0 / 62%);
+  --shadow-lg: 0 10px 24px rgb(0 0 0 / 30%), 0 32px 76px -18px rgb(0 0 0 / 74%);
+
+  --sidebar-w: 232px;
   --content-max: 1760px;
-  --gap-layout: clamp(18px, 1.5vw, 24px);
-  --pad-card: clamp(18px, 1.5vw, 24px);
-  --radius-sm: 6px;
+  --gap-layout: clamp(16px, 1.45vw, 24px);
+  --pad-card: clamp(16px, 1.4vw, 24px);
+  --radius-sm: 8px;
   --radius-md: 12px;
-  --radius-lg: 16px;
-  --shadow-sm: 0 1px 3px rgb(20 18 26 / 0.05), 0 1px 2px rgb(20 18 26 / 0.04);
-  --shadow-md: 0 10px 28px -12px rgb(20 18 26 / 0.24);
-  --shadow-lg: 0 24px 60px -24px rgb(20 18 26 / 0.36);
+  --radius-lg: 18px;
 
-  --sans: system-ui, 'Segoe UI', 'Microsoft YaHei', Roboto, sans-serif;
-  --mono: ui-monospace, Consolas, 'Courier New', monospace;
+  --duration-press: 80ms;
+  --duration-fast: 140ms;
+  --duration-normal: 210ms;
+  --ease-out: cubic-bezier(0.2, 0.75, 0.25, 1);
+  --control-transition: background-color var(--duration-fast) ease-out,
+    border-color var(--duration-fast) ease-out, color var(--duration-fast) ease-out,
+    box-shadow var(--duration-fast) ease-out;
+
+  --sans: system-ui, 'PingFang SC', 'Segoe UI', 'Microsoft YaHei', sans-serif;
+  --mono: ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace;
 
   font: 15px/1.55 var(--sans);
   color: var(--text);
   background: var(--bg-subtle);
-  color-scheme: light dark;
+  color-scheme: dark;
+  accent-color: var(--accent);
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
 }
 
-@media (prefers-color-scheme: dark) {
+:root[data-theme='light'] {
+  --text: #3b4958;
+  --text-h: #111827;
+  --muted: #606f80;
+  --bg: #ffffff;
+  --bg-subtle: #f3f6fb;
+  --surface: rgb(255 255 255 / 84%);
+  --surface-solid: #ffffff;
+  --surface-subtle: #f4f7fb;
+  --sidebar-bg: rgb(249 251 255 / 86%);
+  --login-card-bg: rgb(255 255 255 / 78%);
+  --border: #dde4ee;
+  --border-strong: #c4cfde;
+  --field-bg: rgb(255 255 255 / 92%);
+  --field-border: #8b99ab;
+  --field-hover: color-mix(in srgb, var(--text) 40%, var(--field-border));
+  --code-bg: #f1f5f9;
+  --accent: #1d63dc;
+  --accent-hover: #174eb0;
+  --on-accent: #ffffff;
+  --accent-bg: color-mix(in srgb, var(--accent) 9%, transparent);
+  --accent-border: color-mix(in srgb, var(--accent) 34%, transparent);
+  --accent-gradient: linear-gradient(135deg, #2563eb 0%, #0284c7 58%, #0ea5e9 100%);
+  --accent-gradient-hover: linear-gradient(135deg, #1d4ed8 0%, #0369a1 58%, #0284c7 100%);
+  --accent-shadow: 0 3px 12px -3px rgb(37 99 235 / 35%), inset 0 1px 0 rgb(255 255 255 / 24%);
+  --glass-highlight: inset 0 1px 0 rgb(255 255 255 / 75%);
+  --blur-card: blur(12px) saturate(125%);
+  --blur-login: blur(18px) saturate(135%);
+  --blur-sidebar: blur(14px) saturate(125%);
+  --logo-glow: 0 2px 10px rgb(37 99 235 / 14%);
+  --ambient-bg:
+    radial-gradient(60% 44% at 80% 0%, rgb(14 165 233 / 9%) 0%, transparent 66%),
+    radial-gradient(48% 42% at 12% 94%, rgb(37 99 235 / 7%) 0%, transparent 64%),
+    var(--bg-subtle);
+  --login-ambient-bg:
+    radial-gradient(rgb(148 163 184 / 24%) 1px, transparent 1px) 0 0 / 24px 24px,
+    radial-gradient(56% 46% at 80% 10%, rgb(14 165 233 / 12%) 0%, transparent 68%),
+    radial-gradient(50% 44% at 16% 88%, rgb(37 99 235 / 10%) 0%, transparent 66%),
+    var(--bg-subtle);
+  --control-hover: color-mix(in srgb, var(--text-h) 6%, var(--surface-solid));
+  --ok: #15803d;
+  --danger: #c62839;
+  --danger-muted: #9e4d57;
+  --danger-fill: #c62839;
+  --warn: #a16207;
+  --info: #0284c7;
+  --critical: #9f1239;
+  --shadow-sm: 0 1px 2px rgb(15 23 42 / 5%);
+  --shadow-md: 0 2px 6px rgb(15 23 42 / 6%), 0 14px 34px -10px rgb(15 23 42 / 16%);
+  --shadow-lg: 0 6px 16px rgb(15 23 42 / 6%), 0 26px 64px -20px rgb(15 23 42 / 22%);
+  color-scheme: light;
+}
+
+@media (prefers-reduced-transparency: reduce) {
   :root {
-    --text: #a5a2ad;
-    --text-h: #f2f1f5;
-    --bg: #16161b;
-    --bg-subtle: #111116;
-    --surface: #1b1b22;
-    --surface-subtle: #1e1e25;
-    --border: #2c2c35;
-    --border-strong: #3a3a46;
-    --code-bg: #1e1e25;
-    --accent: var(--violet-300);
-    --accent-hover: #bda6f8;
-    /* Dark mode lifts the accent to a light violet, so filled buttons need
-       dark text to keep contrast. */
-    --on-accent: #1a1226;
-    --accent-bg: color-mix(in srgb, var(--accent) 14%, transparent);
-    --accent-border: color-mix(in srgb, var(--accent) 50%, transparent);
-    --ok: #3fb950;
-    --ok-bg: color-mix(in srgb, var(--ok) 14%, transparent);
-    --danger: #f85149;
-    --danger-bg: color-mix(in srgb, var(--danger) 14%, transparent);
-    --warn: #d29922;
-    --info: #58a6ff;
-    --critical: #ee5a52;
-    --critical-bg: color-mix(in srgb, var(--critical) 16%, transparent);
-    --focus-ring: color-mix(in srgb, var(--accent) 85%, white);
-    --shadow-sm: 0 1px 2px rgb(0 0 0 / 0.45);
-    --shadow-md: 0 10px 28px -14px rgb(0 0 0 / 0.75);
-    --shadow-lg: 0 24px 60px -24px rgb(0 0 0 / 0.85);
+    --surface: var(--surface-solid);
+    --sidebar-bg: var(--surface-solid);
+    --login-card-bg: var(--surface-solid);
+    --blur-card: none;
+    --blur-login: none;
+    --blur-sidebar: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --duration-press: 0s;
+    --duration-fast: 0s;
+    --duration-normal: 0s;
   }
 }
 
@@ -123,7 +188,8 @@
 
 @layer base {
   body {
-    background: var(--bg-subtle);
+    background: var(--ambient-bg);
+    background-attachment: fixed;
     color: var(--text);
   }
 
@@ -133,11 +199,14 @@
 
   a {
     color: var(--accent);
-    text-underline-offset: 2px;
+    text-underline-offset: 3px;
+    text-decoration-color: color-mix(in srgb, currentColor 45%, transparent);
+    transition: color var(--duration-fast), text-decoration-color var(--duration-fast);
   }
 
   a:hover {
     color: var(--accent-hover);
+    text-decoration-color: currentColor;
   }
 
   code {
@@ -152,12 +221,12 @@
   /* One ring for every focusable control; outline keeps it visible in
      forced-colors mode where box-shadow is dropped. */
   :where(a:any-link, button, input, select, textarea, summary, [tabindex]):focus-visible {
-    outline: 3px solid var(--focus-ring);
+    outline: 2px solid var(--focus-ring);
     outline-offset: 2px;
   }
 
   ::selection {
-    background: var(--accent-bg);
+    background: color-mix(in srgb, var(--accent) 26%, transparent);
     color: var(--text-h);
   }
 }
@@ -195,7 +264,7 @@
     padding: 10px 16px;
     border-radius: var(--radius-sm);
     background: var(--accent);
-    color: #fff;
+    color: var(--on-accent);
     text-decoration: none;
     box-shadow: var(--shadow-md);
   }

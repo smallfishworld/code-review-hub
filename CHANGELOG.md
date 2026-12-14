@@ -5,6 +5,20 @@ When preparing a new release, add a `## [X.Y.Z] - YYYY-MM-DD` section with `### 
 
 ---
 
+## [0.2.4] - 2026-12-15
+
+### English
+
+- Refreshed the web console visual design with obsidian smoked-glass surfaces, sapphire-to-azure gradient primary actions, unified brand logo colors, neutral `GIT`/`SVN` repository badges, and improved form and navigation contrast.
+- Added a manual dark/light theme switcher across the console sidebar, login and registration pages, and public shared report view (`/share/:token`). Dark mode is now the default instead of following the OS color scheme.
+- Improved repository list layout and form control interactions.
+
+### 简体中文
+
+- 优化 Web 控制台视觉配色：采用低雾度深色黑曜玻璃卡片与深海蓝—冰川天蓝渐变主按钮，统一全站品牌 Logo 配色，将 `GIT` / `SVN` 标签调整为中性色以与状态徽章区分，并提升表单与导航层级对比度。
+- 新增全局深色 / 浅色主题手动切换按钮（覆盖主控制台侧栏、登录/注册页及分享报告页 `/share/:token`），默认启用深色模式且不再跟随系统主题。
+- 优化仓库列表响应式布局与表单交互细节。
+
 ## [0.2.3] - 2026-12-14
 
 ### English
