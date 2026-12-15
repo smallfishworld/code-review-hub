@@ -19,6 +19,7 @@ import { bootstrapEngines } from './registry.js';
 import { EngineExecutor } from './executor.js';
 import { OcrEngine, ocrHomeDir } from './ocrEngine.js';
 import { setRepoProviderPool } from '../providers/pool.js';
+import { LogService } from '../logs/logService.js';
 import type { ReviewRequest } from './types.js';
 
 let dir: string;
@@ -317,5 +318,41 @@ describe('review cancellation', () => {
     if (cancelled) await expect(result).rejects.toThrow('cancelled by user');
     else await expect(result).resolves.toMatchObject({ exitCode: 1, error: 'provider timed out' });
     expect(run).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('review hook commands', () => {
+  it('logs pre-review and post-review command failures without failing the review task', async () => {
+    const repoId = addRepo();
+    db.prepare(
+      'UPDATE repo SET pre_review_command = ?, post_review_command = ? WHERE id = ?'
+    ).run(
+      'node -e "console.error(\'pre boom\'); process.exit(7)"',
+      'node -e "console.error(\'post boom\'); process.exit(9)"',
+      repoId
+    );
+
+    const logs = new LogService(200, dir);
+    const loggedExecutor = new EngineExecutor(db, credentials, { dataDir: dir, logs });
+    queue.stop();
+    queue = new TaskQueue(db, loggedExecutor.execute, 2, logs, reports);
+
+    vi.spyOn(OcrEngine.prototype, 'prepare').mockResolvedValue({
+      changedFiles: ['src/app.ts'],
+      identifiers: [],
+      workspacePath: dir,
+    });
+    const review = vi.spyOn(OcrEngine.prototype, 'review').mockImplementation(async (req) => writeReport(req, 'ok'));
+
+    const task = queue.enqueue(repoId, 'abcd', 'manual');
+    await queue.idle();
+
+    expect(review).toHaveBeenCalledTimes(1);
+    expect(queue.get(task.id)).toMatchObject({ status: 'succeeded' });
+    expect(reports.issues(task.id)).toHaveLength(1);
+
+    const errorMsgs = logs.recent({ level: 'error', limit: 50 }).items.map((item) => item.msg);
+    expect(errorMsgs.some((m) => m.includes('评审前命令执行失败') && m.includes('pre boom'))).toBe(true);
+    expect(errorMsgs.some((m) => m.includes('评审后命令执行失败') && m.includes('post boom'))).toBe(true);
   });
 });

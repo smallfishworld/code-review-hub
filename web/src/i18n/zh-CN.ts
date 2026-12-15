@@ -118,7 +118,7 @@ export const zhCN = {
   'repos.form.providerEmptySuffix': ' 中添加模型。',
   'repos.form.preReviewCommand': '评审前执行命令（可选）',
   'repos.form.preReviewCommandPlaceholder': '例如：npm ci && npm run codegen',
-  'repos.form.preReviewCommandHint': '在代码拉取到目标节点后、评审开始前于仓库工作目录执行（非零退出将中止评审）。可用环境变量：CRH_TASK_ID、CRH_REPO_NAME、CRH_REVIEW_NODE、CRH_WORKSPACE。',
+  'repos.form.preReviewCommandHint': '在代码拉取到目标节点后、评审开始前于仓库工作目录执行，失败仅记录日志不影响评审继续执行。可用环境变量：CRH_TASK_ID、CRH_REPO_NAME、CRH_REVIEW_NODE、CRH_WORKSPACE。',
   'repos.form.postReviewCommand': '评审后执行命令（可选）',
   'repos.form.postReviewCommandPlaceholder': '例如：git clean -fd',
   'repos.form.postReviewCommandHint': '在评审结束后于仓库工作目录执行，失败仅记录日志不影响已生成的报告。额外可用：CRH_REVIEW_STATUS、CRH_REPORT_PATH。',

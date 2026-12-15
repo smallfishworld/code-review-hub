@@ -120,7 +120,7 @@ export const en: Record<MessageKey, string> = {
   'repos.form.providerEmptySuffix': '.',
   'repos.form.preReviewCommand': 'Pre-review Command (Optional)',
   'repos.form.preReviewCommandPlaceholder': 'e.g. npm ci && npm run codegen',
-  'repos.form.preReviewCommandHint': 'Runs in the repo workspace after checkout and before review starts (non-zero exit aborts review). Env vars: CRH_TASK_ID, CRH_REPO_NAME, CRH_REVIEW_NODE, CRH_WORKSPACE.',
+  'repos.form.preReviewCommandHint': 'Runs in the repo workspace after checkout and before review starts; failures are logged without blocking the review. Env vars: CRH_TASK_ID, CRH_REPO_NAME, CRH_REVIEW_NODE, CRH_WORKSPACE.',
   'repos.form.postReviewCommand': 'Post-review Command (Optional)',
   'repos.form.postReviewCommandPlaceholder': 'e.g. git clean -fd',
   'repos.form.postReviewCommandHint': 'Runs in the repo workspace after review finishes; failures are logged without discarding the report. Extra env vars: CRH_REVIEW_STATUS, CRH_REPORT_PATH.',

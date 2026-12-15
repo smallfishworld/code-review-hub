@@ -10,13 +10,13 @@ When preparing a new release, add a `## [X.Y.Z] - YYYY-MM-DD` section with `### 
 ### English
 
 - Added manual report push in the Notifications console (`POST /api/notifications/push`), allowing admins to select a completed review task and push its report to a specific channel or all enabled channels with delivery status recorded in notification logs.
-- Added configurable pre-review and post-review shell commands per repository (schema v22). Commands execute inside the repository workspace with `CRH_*` context environment variables (`CRH_TASK_ID`, `CRH_REPO_ID`, `CRH_REPO_NAME`, `CRH_REPO_TYPE`, `CRH_REPO_URL`, `CRH_REVIEW_NODE`, `CRH_WORKSPACE`, `CRH_HOOK_PHASE`, `CRH_REVIEW_STATUS`, `CRH_REPORT_PATH`). Pre-review failures block the review as non-retryable, and post-review commands run in `finally` with full execution logging.
+- Added configurable pre-review and post-review shell commands per repository (schema v22). Commands execute inside the repository workspace with `CRH_*` context environment variables (`CRH_TASK_ID`, `CRH_REPO_ID`, `CRH_REPO_NAME`, `CRH_REPO_TYPE`, `CRH_REPO_URL`, `CRH_REVIEW_NODE`, `CRH_WORKSPACE`, `CRH_HOOK_PHASE`, `CRH_REVIEW_STATUS`, `CRH_REPORT_PATH`). Hook failures are logged without blocking or failing the review task.
 - Improved the public shared report page (`/share/:token`) metadata layout for long Git/SVN repository URLs: the repository field now spans a dedicated full-width top row with a bottom divider, while commit node, author, commit time, and review time align in a 4-column desktop grid that adapts cleanly to 2×2 on narrower viewports.
 
 ### 简体中文
 
 - 通知配置页新增「手动推送任务报告」能力（`POST /api/notifications/push`），支持选择已完成的评审任务，一键推送至指定通知渠道或全部已启用渠道，并在通知日志中记录手动推送状态。
-- 代码库配置新增「评审前执行命令」与「评审后执行命令」（数据库 Schema 升级至 v22），命令在仓库工作区执行并注入 `CRH_*` 上下文环境变量；评审前命令失败会阻断本次评审并标记不可重试，评审后命令在 `finally` 阶段执行并记录清晰日志。
+- 代码库配置新增「评审前执行命令」与「评审后执行命令」（数据库 Schema 升级至 v22），命令在仓库工作区执行并注入 `CRH_*` 上下文环境变量；评审前后命令执行失败仅记录错误日志，不阻断或影响评审任务本身。
 - 优化分享报告页（`/share/:token`）超长代码库链接的元信息布局：「代码库」独占首行通栏并带底部分隔线，下方四项元信息（上库节点 / 上库人员 / 上库时间 / 评审时间）桌面端采用 4 列等宽对齐，窄屏下自动切换为 2×2 响应式排布。
 
 ## [0.2.4] - 2026-12-15

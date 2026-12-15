@@ -123,11 +123,13 @@ export class EngineExecutor {
       });
       signal.throwIfAborted();
       if (!preRes.ok) {
-        const msg = `评审前命令执行失败 (${preRes.error ?? '未知错误'})`;
-        this.opts.logs?.error('task', `#${task.id} ${msg}`);
-        return { exitCode: -1, error: msg, retryable: false };
+        this.opts.logs?.error(
+          'task',
+          `#${task.id} 评审前命令执行失败（继续执行评审）(${preRes.error ?? '未知错误'})`
+        );
+      } else {
+        this.opts.logs?.info('task', `#${task.id} 评审前命令执行完成`);
       }
-      this.opts.logs?.info('task', `#${task.id} 评审前命令执行完成`);
     }
 
     // 记忆检索注入（引擎支持且未被版本降级时）
