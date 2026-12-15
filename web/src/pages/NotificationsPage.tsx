@@ -1,5 +1,12 @@
-import { Fragment, useId, useRef, useState } from 'react';
-import { api, type Channel, type NotificationLog } from '../api/client';
+import { Fragment, useId, useMemo, useRef, useState } from 'react';
+import {
+  api,
+  type Channel,
+  type ManualPushResult,
+  type NotificationLog,
+  type Repo,
+  type TaskList,
+} from '../api/client';
 import { errorText, useApi, usePageTitle } from '../api/hooks';
 import { useConfirm } from '../components/ConfirmDialog';
 import { useFlash } from '../components/Toast';
@@ -77,6 +84,8 @@ export function NotificationsPage() {
   const trigger = useApi(() => api.get<{ trigger: Trigger }>('/api/notifications/trigger'));
   const failurePolicy = useApi(() => api.get<FailurePolicy>('/api/notifications/failure-policy'));
   const logs = useApi(() => api.get<NotificationLog[]>('/api/notifications/logs?limit=50'));
+  const completedTasks = useApi(() => api.get<TaskList>('/api/tasks?status=succeeded&limit=50'));
+  const repos = useApi(() => api.get<Repo[]>('/api/repos'));
   const flash = useFlash();
   const confirm = useConfirm();
   const [policyDraft, setPolicyDraft] = useState<{
@@ -130,7 +139,24 @@ export function NotificationsPage() {
   const [editingWebhookHint, setEditingWebhookHint] = useState<string>('');
   const [busy, setBusy] = useState(false);
   const [testResult, setTestResult] = useState<Record<number, string>>({});
+  const [pushTaskId, setPushTaskId] = useState<string>('');
+  const [pushChannelId, setPushChannelId] = useState<string>('');
+  const [pushBusy, setPushBusy] = useState(false);
+  const [pushResult, setPushResult] = useState<ManualPushResult | null>(null);
   const channelFormRef = useRef<HTMLElement>(null);
+
+  const repoNameById = useMemo(() => {
+    const map = new Map<number, string>();
+    for (const r of repos.data ?? []) map.set(r.id, r.name);
+    return map;
+  }, [repos.data]);
+
+  const enabledChannelCount = useMemo(
+    () => (channels.data ?? []).filter((c) => c.enabled).length,
+    [channels.data]
+  );
+
+  const completedTaskItems = completedTasks.data?.items ?? [];
 
   const scrollToChannelForm = () => {
     requestAnimationFrame(() => {
@@ -158,6 +184,8 @@ export function NotificationsPage() {
     titleLimit: useId(),
     bodyLimit: useId(),
     gwTemplate: useId(),
+    pushTask: useId(),
+    pushChannel: useId(),
   };
 
   const startCreate = (type: ChannelKind, scroll = false) => {
@@ -353,6 +381,41 @@ export function NotificationsPage() {
     }
   };
 
+  const manualPush = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const selectedTaskId = Number(pushTaskId || completedTaskItems[0]?.id);
+    if (!Number.isSafeInteger(selectedTaskId) || selectedTaskId < 1) return;
+    setPushBusy(true);
+    setPushResult(null);
+    try {
+      const payload: { taskId: number; channelId?: number } = { taskId: selectedTaskId };
+      if (pushChannelId) payload.channelId = Number(pushChannelId);
+      const res = await api.post<ManualPushResult>('/api/notifications/push', payload);
+      setPushResult(res);
+      if (res.ok) {
+        flash.ok(
+          t('notifications.manualPush.resultAllOk', {
+            taskId: res.taskId,
+            sent: res.sent,
+          })
+        );
+      } else {
+        flash.fail(
+          t('notifications.manualPush.resultPartial', {
+            taskId: res.taskId,
+            sent: res.sent,
+            failed: res.failed,
+          })
+        );
+      }
+      await logs.reload();
+    } catch (err) {
+      flash.fail(errorText(err));
+    } finally {
+      setPushBusy(false);
+    }
+  };
+
   return (
     <div>
       <div className="page-head">
@@ -381,6 +444,94 @@ export function NotificationsPage() {
             </label>
           ))}
         </fieldset>
+      </section>
+
+      <section className="card" aria-labelledby="manual-push-title">
+        <div className="card-head">
+          <div>
+            <h2 id="manual-push-title">{t('notifications.manualPush.title')}</h2>
+            <p className="muted small" style={{ margin: '2px 0 0' }}>
+              {t('notifications.manualPush.subtitle')}
+            </p>
+          </div>
+          <button
+            type="button"
+            className="secondary small"
+            onClick={() => void completedTasks.reload()}
+          >
+            {t('notifications.manualPush.refreshTasks')}
+          </button>
+        </div>
+        <form className="form" onSubmit={manualPush}>
+          <div className="two-col">
+            <label htmlFor={ids.pushTask}>
+              {t('notifications.manualPush.taskLabel')}
+              <select
+                id={ids.pushTask}
+                name="manualPushTaskId"
+                value={pushTaskId || String(completedTaskItems[0]?.id ?? '')}
+                onChange={(e) => setPushTaskId(e.target.value)}
+                disabled={completedTaskItems.length === 0}
+              >
+                {completedTaskItems.length === 0 ? (
+                  <option value="">{t('notifications.manualPush.noTasks')}</option>
+                ) : (
+                  completedTaskItems.map((task) => {
+                    const repoName = repoNameById.get(task.repoId) ?? `repo#${task.repoId}`;
+                    const shortNode = task.node.length > 12 ? task.node.slice(0, 12) : task.node;
+                    const authorPart = task.author ? ` · ${task.author}` : '';
+                    return (
+                      <option key={task.id} value={String(task.id)}>
+                        #{task.id} · {repoName} · {shortNode}
+                        {authorPart} · {formatTime(task.finishedAt ?? task.createdAt)}
+                      </option>
+                    );
+                  })
+                )}
+              </select>
+            </label>
+            <label htmlFor={ids.pushChannel}>
+              {t('notifications.manualPush.channelLabel')}
+              <select
+                id={ids.pushChannel}
+                name="manualPushChannelId"
+                value={pushChannelId}
+                onChange={(e) => setPushChannelId(e.target.value)}
+              >
+                <option value="">
+                  {t('notifications.manualPush.allEnabledChannels', { count: enabledChannelCount })}
+                </option>
+                {(channels.data ?? []).map((c) => (
+                  <option key={c.id} value={String(c.id)}>
+                    {c.name} ({c.type === 'email' ? t('notifications.type.email') : c.type === 'gateway' ? t('notifications.type.gatewayShort') : t('notifications.type.chatShort')}){c.enabled ? '' : ` · ${t('common.disabled')}`}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+          <div className="actions">
+            <button
+              type="submit"
+              className="primary small"
+              disabled={pushBusy || completedTaskItems.length === 0}
+            >
+              {pushBusy
+                ? t('notifications.manualPush.pushing')
+                : t('notifications.manualPush.pushButton')}
+            </button>
+          </div>
+          {pushResult && (
+            <p className="test-result" role="status">
+              {pushResult.results
+                .map((r) =>
+                  r.ok
+                    ? `${r.channelName}: ${t('notifications.logs.sent')}`
+                    : `${r.channelName}: ${t('notifications.logs.failed')}${r.error ? ` (${r.error})` : ''}`
+                )
+                .join(' · ')}
+            </p>
+          )}
+        </form>
       </section>
 
       <section className="card" aria-labelledby="failure-policy-title">

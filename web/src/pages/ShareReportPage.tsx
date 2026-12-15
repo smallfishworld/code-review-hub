@@ -383,7 +383,7 @@ function ShareReportView({ token }: { token: string }) {
         </header>
 
         <section className="share-meta-grid" aria-label="提交与任务信息">
-          <div>
+          <div className="share-meta-repo">
             <span className="share-meta-label">代码库</span>
             <span className="share-meta-value">
               {data.repo.url ? (

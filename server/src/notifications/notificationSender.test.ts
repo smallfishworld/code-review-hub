@@ -547,4 +547,44 @@ describe('notification sender', () => {
     expect(sentMessages[0].html).not.toContain('<script>');
     expect(sentMessages[0].html).toContain('&lt;script&gt;alert(1)&lt;/script&gt;');
   });
+
+  it('manually pushes a completed task report bypassing trigger rules and logs the result', async () => {
+    const repoId = addRepo();
+    channels.setTrigger('failed_only'); // manual push must bypass this
+    const task = addTask(repoId, 'succeeded');
+    db.prepare(
+      `INSERT INTO report (task_id, summary, issue_count, raw_path, parsed_ok)
+       VALUES (?, '手动推送测试摘要', 1, '/tmp/manual.json', 1)`
+    ).run(task.id);
+    const botId = addChatChannel('bot', true);
+    const disabledId = addChatChannel('disabled-bot', false);
+
+    const { email } = fakeEmail();
+    const { chat, payloads } = fakeChat();
+    const s = sender(email, chat, { attempts: 1 });
+
+    // Default: push to all enabled channels
+    const resAll = await s.pushTask(task.id);
+    expect(resAll.ok).toBe(true);
+    expect(resAll.sent).toBe(1);
+    expect(resAll.failed).toBe(0);
+    expect(resAll.results).toHaveLength(1);
+    expect(resAll.results[0].channelId).toBe(botId);
+    expect(payloads).toHaveLength(1);
+    expect((payloads[0] as { text: string }).text).toContain('手动推送测试摘要');
+
+    // Explicit channelId: can target even a disabled channel
+    const resOne = await s.pushTask(task.id, { channelId: disabledId });
+    expect(resOne.ok).toBe(true);
+    expect(resOne.sent).toBe(1);
+    expect(resOne.results[0].channelId).toBe(disabledId);
+
+    const logs = s.logs({ taskId: task.id });
+    expect(logs).toHaveLength(2);
+    expect(logs.every((l) => l.status === 'sent' && l.detail === '手动推送')).toBe(true);
+
+    // Rejects non-succeeded tasks
+    const failedTask = addTask(repoId, 'failed', 'err');
+    await expect(s.pushTask(failedTask.id)).rejects.toThrow('仅支持推送已完成的评审任务报告');
+  });
 });

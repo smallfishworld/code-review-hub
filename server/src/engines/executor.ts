@@ -14,6 +14,7 @@ import { MemoryStore } from '../memory/store.js';
 import { MemoryRetrieval } from '../memory/retrieval.js';
 import { renderMemoryContext, recordMemoryInjection } from '../memory/inject.js';
 import { runArchivalScan } from '../memory/evolve.js';
+import { runReviewHookCommand } from './reviewHook.js';
 
 /**
  * The TaskQueue executor backed by the pluggable engine pipeline:
@@ -83,6 +84,12 @@ export class EngineExecutor {
       );
     }
 
+    const repoHooks = this.db
+      .prepare('SELECT name, pre_review_command, post_review_command FROM repo WHERE id = ?')
+      .get(task.repoId) as
+      | { name: string; pre_review_command: string | null; post_review_command: string | null }
+      | undefined;
+
     const context: PrepareContext = { task, auth, onSpawn, signal };
     let changes: PrepareResult;
     try {
@@ -92,6 +99,36 @@ export class EngineExecutor {
       return { exitCode: -1, error: msg, retryable: row.kind === 'pi' ? false : undefined };
     }
     signal.throwIfAborted();
+
+    const hookCwd = changes.workspacePath ?? this.opts.dataDir;
+    const baseHookEnv: Record<string, string> = {
+      CRH_TASK_ID: String(task.id),
+      CRH_REPO_ID: String(task.repoId),
+      CRH_REPO_NAME: repoHooks?.name ?? '',
+      CRH_REPO_TYPE: auth.type,
+      CRH_REPO_URL: auth.url,
+      CRH_REVIEW_NODE: task.node,
+      CRH_WORKSPACE: hookCwd,
+    };
+
+    if (repoHooks?.pre_review_command) {
+      this.opts.logs?.info('task', `#${task.id} 执行评审前命令: ${repoHooks.pre_review_command}`);
+      const preRes = await runReviewHookCommand({
+        phase: 'pre',
+        command: repoHooks.pre_review_command,
+        cwd: hookCwd,
+        env: { ...baseHookEnv, CRH_HOOK_PHASE: 'pre' },
+        signal,
+        onSpawn,
+      });
+      signal.throwIfAborted();
+      if (!preRes.ok) {
+        const msg = `评审前命令执行失败 (${preRes.error ?? '未知错误'})`;
+        this.opts.logs?.error('task', `#${task.id} ${msg}`);
+        return { exitCode: -1, error: msg, retryable: false };
+      }
+      this.opts.logs?.info('task', `#${task.id} 评审前命令执行完成`);
+    }
 
     // 记忆检索注入（引擎支持且未被版本降级时）
     let requirementText: string | undefined;
@@ -147,6 +184,8 @@ export class EngineExecutor {
     mkdirSync(reportsDir, { recursive: true });
     const stagingDir = mkdtempSync(join(reportsDir, `.${task.id}-`));
     const reportPath = join(stagingDir, 'report.json');
+    let reviewStatus: 'succeeded' | 'failed' = 'failed';
+    let finalRawPath = '';
     try {
       const result = await engine.review(
         { task, reportPath, requirementText, mcpServers, degraded: probe.degraded },
@@ -158,12 +197,38 @@ export class EngineExecutor {
         const normalized = engine.normalize(readFileSync(reportPath, 'utf8'));
         const rawPath = join(reportsDir, `${task.id}.json`);
         renameSync(reportPath, rawPath);
+        reviewStatus = 'succeeded';
+        finalRawPath = rawPath;
         return { exitCode: 0, report: { rawPath, engineName: engine.name, ...normalized, piStats: result.piStats } };
       } catch (err) {
         const reason = err instanceof Error ? err.message : String(err);
         return { exitCode: -1, error: `评审报告无效: ${reason}` };
       }
     } finally {
+      if (repoHooks?.post_review_command && !signal.aborted) {
+        this.opts.logs?.info('task', `#${task.id} 执行评审后命令: ${repoHooks.post_review_command}`);
+        const postRes = await runReviewHookCommand({
+          phase: 'post',
+          command: repoHooks.post_review_command,
+          cwd: hookCwd,
+          env: {
+            ...baseHookEnv,
+            CRH_HOOK_PHASE: 'post',
+            CRH_REVIEW_STATUS: reviewStatus,
+            ...(finalRawPath ? { CRH_REPORT_PATH: finalRawPath } : {}),
+          },
+          signal,
+          onSpawn,
+        });
+        if (!postRes.ok) {
+          this.opts.logs?.error(
+            'task',
+            `#${task.id} 评审后命令执行失败 (${postRes.error ?? '未知错误'})`
+          );
+        } else {
+          this.opts.logs?.info('task', `#${task.id} 评审后命令执行完成`);
+        }
+      }
       try {
         rmSync(stagingDir, { recursive: true, force: true });
       } catch (err) {

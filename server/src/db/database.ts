@@ -4,7 +4,7 @@ import { join } from 'node:path';
 
 export type RepoType = 'svn' | 'git';
 
-export const SCHEMA_VERSION = 21;
+export const SCHEMA_VERSION = 22;
 
 /**
  * Ordered, append-only list of migrations. Each entry runs once, tracked in
@@ -769,6 +769,16 @@ const MIGRATIONS: {
         DROP TABLE engine;
         ALTER TABLE engine_new RENAME TO engine;
         ALTER TABLE task ADD COLUMN pi_stats TEXT;
+      `);
+    },
+  },
+  {
+    version: 22,
+    name: 'repo-review-hook-commands',
+    up: (db) => {
+      db.exec(`
+        ALTER TABLE repo ADD COLUMN pre_review_command TEXT;
+        ALTER TABLE repo ADD COLUMN post_review_command TEXT;
       `);
     },
   },

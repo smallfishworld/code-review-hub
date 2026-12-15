@@ -18,6 +18,8 @@ interface FormState {
   /** Ordered model pool; empty = inherit the global default. */
   providerIds: number[];
   engineId: number | null;
+  preReviewCommand: string;
+  postReviewCommand: string;
   enabled: boolean;
 }
 
@@ -33,6 +35,8 @@ const emptyForm: FormState = {
   reviewConcurrency: String(DEFAULT_REVIEW_CONCURRENCY),
   providerIds: [],
   engineId: null,
+  preReviewCommand: '',
+  postReviewCommand: '',
   enabled: true,
 };
 
@@ -74,6 +78,10 @@ export function ReposPage() {
     provider: useId(),
     providerHint: useId(),
     engine: useId(),
+    preReviewCommand: useId(),
+    preReviewCommandHint: useId(),
+    postReviewCommand: useId(),
+    postReviewCommandHint: useId(),
     enabled: useId(),
     hint: useId(),
     error: useId(),
@@ -104,6 +112,8 @@ export function ReposPage() {
       reviewConcurrency: String(repo.reviewConcurrency ?? DEFAULT_REVIEW_CONCURRENCY),
       providerIds: repo.providerIds ?? [],
       engineId: repo.engineId ?? null,
+      preReviewCommand: repo.preReviewCommand ?? '',
+      postReviewCommand: repo.postReviewCommand ?? '',
       enabled: repo.enabled,
     });
     setFormError(null);
@@ -124,6 +134,8 @@ export function ReposPage() {
       reviewConcurrency: Number(form.reviewConcurrency),
       providerIds: form.providerIds,
       engineId: form.engineId,
+      preReviewCommand: form.preReviewCommand.trim() || null,
+      postReviewCommand: form.postReviewCommand.trim() || null,
       enabled: form.enabled,
     };
     try {
@@ -394,6 +406,38 @@ export function ReposPage() {
                 {t('repos.form.providerEmptySuffix')}
               </p>
             )}
+            <label htmlFor={ids.preReviewCommand}>
+              {t('repos.form.preReviewCommand')}
+              <textarea
+                id={ids.preReviewCommand}
+                name="preReviewCommand"
+                className="mono"
+                rows={2}
+                value={form.preReviewCommand}
+                onChange={(e) => setForm({ ...form, preReviewCommand: e.target.value })}
+                placeholder={t('repos.form.preReviewCommandPlaceholder')}
+                aria-describedby={ids.preReviewCommandHint}
+              />
+              <span className="muted small" id={ids.preReviewCommandHint}>
+                {t('repos.form.preReviewCommandHint')}
+              </span>
+            </label>
+            <label htmlFor={ids.postReviewCommand}>
+              {t('repos.form.postReviewCommand')}
+              <textarea
+                id={ids.postReviewCommand}
+                name="postReviewCommand"
+                className="mono"
+                rows={2}
+                value={form.postReviewCommand}
+                onChange={(e) => setForm({ ...form, postReviewCommand: e.target.value })}
+                placeholder={t('repos.form.postReviewCommandPlaceholder')}
+                aria-describedby={ids.postReviewCommandHint}
+              />
+              <span className="muted small" id={ids.postReviewCommandHint}>
+                {t('repos.form.postReviewCommandHint')}
+              </span>
+            </label>
             <label className="checkbox" htmlFor={ids.enabled}>
               <input
                 id={ids.enabled}

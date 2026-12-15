@@ -46,6 +46,10 @@ export interface RepoInput {
   enabled?: boolean;
   engineId?: number | null;
   reviewConcurrency?: number;
+  /** Optional shell command executed in the repo workspace before review. */
+  preReviewCommand?: string | null;
+  /** Optional shell command executed in the repo workspace after review. */
+  postReviewCommand?: string | null;
   /**
    * Model pool for this repo's reviews (ordered; first = primary). Omitted =
    * keep the stored pool on update; null or [] = clear it (inherit global).
@@ -65,6 +69,8 @@ export interface RepoRecord {
   enabled: boolean;
   engineId: number | null;
   reviewConcurrency: number;
+  preReviewCommand?: string;
+  postReviewCommand?: string;
   /** Ordered model pool; empty = inherit the global default provider. */
   providerIds: number[];
   providerLabels: string[];
@@ -136,9 +142,9 @@ export class RepoService {
       .prepare(
         `INSERT INTO repo (
            type, name, url, username, credential_id, branch, enabled, engine_id,
-           review_concurrency, init_status
+           review_concurrency, pre_review_command, post_review_command, init_status
          )
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')`
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')`
       )
       .run(
         input.type,
@@ -149,7 +155,9 @@ export class RepoService {
         input.type === 'git' ? input.branch ?? 'main' : null,
         input.enabled === false ? 0 : 1,
         input.engineId ?? null,
-        input.reviewConcurrency ?? 2
+        input.reviewConcurrency ?? 2,
+        this.normalizeHookCommand(input.preReviewCommand),
+        this.normalizeHookCommand(input.postReviewCommand)
       );
     const id = Number(info.lastInsertRowid);
     setRepoProviderPool(this.db, id, this.effectivePool(input));
@@ -195,18 +203,28 @@ export class RepoService {
       // null or [] = clear it; an explicit list replaces it wholesale.
       const pool = input.providerIds === undefined ? undefined : this.effectivePool(input);
 
+      const preReviewCommand =
+        input.preReviewCommand === undefined
+          ? (current.pre_review_command as string | null)
+          : this.normalizeHookCommand(input.preReviewCommand);
+      const postReviewCommand =
+        input.postReviewCommand === undefined
+          ? (current.post_review_command as string | null)
+          : this.normalizeHookCommand(input.postReviewCommand);
+
       this.db.prepare(
         `UPDATE repo
          SET type = ?, name = ?, url = ?, username = ?, credential_id = ?,
              branch = ?, enabled = ?, engine_id = ?, source_version = ?,
-             review_concurrency = ?,
+             review_concurrency = ?, pre_review_command = ?, post_review_command = ?,
              updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
          WHERE id = ?`
       ).run(
         input.type, input.name, input.url, input.username ?? null, credentialId,
         branch, input.enabled === false ? 0 : 1,
         input.engineId === undefined ? current.engine_id : input.engineId, sourceVersion,
-        input.reviewConcurrency ?? current.review_concurrency, id
+        input.reviewConcurrency ?? current.review_concurrency,
+        preReviewCommand, postReviewCommand, id
       );
       if (pool !== undefined) setRepoProviderPool(this.db, id, pool);
       if (changed) {
@@ -462,6 +480,8 @@ export class RepoService {
       enabled: Boolean(row.enabled),
       engineId: (row.engine_id as number | null) ?? null,
       reviewConcurrency: row.review_concurrency as number,
+      preReviewCommand: (row.pre_review_command as string | null) ?? undefined,
+      postReviewCommand: (row.post_review_command as string | null) ?? undefined,
       providerIds: pool.map((entry) => entry.providerId),
       providerLabels: pool.map((entry) => entry.label),
       hasCredential: Boolean(row.credential_id),
@@ -493,6 +513,20 @@ export class RepoService {
       !this.db.prepare('SELECT 1 FROM engine WHERE id = ?').get(input.engineId))) {
       throw new RepoServiceError('评审引擎不存在');
     }
+    this.validateHookCommand(input.preReviewCommand, '评审前执行命令');
+    this.validateHookCommand(input.postReviewCommand, '评审后执行命令');
+  }
+
+  private validateHookCommand(value: unknown, label: string): void {
+    if (value === undefined || value === null) return;
+    if (typeof value !== 'string') throw new RepoServiceError(`${label}必须是字符串`);
+    if (value.trim().length > 4000) throw new RepoServiceError(`${label}长度不能超过 4000 字符`);
+  }
+
+  private normalizeHookCommand(value?: string | null): string | null {
+    if (value === undefined || value === null) return null;
+    const trimmed = value.trim();
+    return trimmed.length > 0 ? trimmed : null;
   }
 
   /**

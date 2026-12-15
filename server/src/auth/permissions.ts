@@ -210,6 +210,7 @@ const ROUTE_RULES: RouteRule[] = [
   { method: 'POST', pattern: /^\/api\/notifications\/channels\/[^/]+\/enable$/, access: 'notification:edit' },
   { method: 'POST', pattern: /^\/api\/notifications\/channels\/[^/]+\/disable$/, access: 'notification:edit' },
   { method: 'POST', pattern: /^\/api\/notifications\/channels\/[^/]+\/test$/, access: 'notification:edit' },
+  { method: 'POST', pattern: /^\/api\/notifications\/push$/, access: 'notification:edit' },
   { method: 'PUT', pattern: /^\/api\/notifications\/trigger$/, access: 'notification:edit' },
   { method: 'PUT', pattern: /^\/api\/notifications\/failure-policy$/, access: 'notification:edit' },
 

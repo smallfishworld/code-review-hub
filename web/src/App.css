@@ -2315,7 +2315,7 @@
 
   .share-meta-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+    grid-template-columns: repeat(4, minmax(0, 1fr));
     gap: 14px 24px;
     padding: 18px 20px;
     border-radius: var(--radius-md);
@@ -2331,9 +2331,15 @@
     min-inline-size: 0;
   }
 
+  .share-meta-grid .share-meta-repo {
+    grid-column: 1 / -1;
+    padding-block-end: 12px;
+    border-block-end: 1px solid var(--border);
+  }
+
   .share-meta-grid .share-meta-wide {
     grid-column: 1 / -1;
-    padding-block-start: 10px;
+    padding-block-start: 12px;
     border-block-start: 1px solid var(--border);
   }
 
@@ -2345,8 +2351,13 @@
 
   .share-meta-value {
     font-size: 13.5px;
+    line-height: 1.5;
     color: var(--text-h);
     overflow-wrap: anywhere;
+  }
+
+  .share-meta-repo .share-meta-value {
+    line-height: 1.55;
   }
 
   .share-card {
@@ -2602,14 +2613,20 @@
     margin-block-start: 4px;
   }
 
+  @media (max-width: 900px) {
+    .share-meta-grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+
   @media (max-width: 720px) {
     .share-page {
       padding: 18px 14px 48px;
     }
 
     .share-meta-grid {
-      grid-template-columns: repeat(2, minmax(0, 1fr));
       padding: 14px 16px;
+      gap: 12px 16px;
     }
   }
 

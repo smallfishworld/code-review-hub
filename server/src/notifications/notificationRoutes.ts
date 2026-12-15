@@ -151,6 +151,27 @@ export function buildNotificationRoutes(
       }
     });
 
+    app.post('/api/notifications/push', async (req, reply) => {
+      if (!sender) return reply.code(503).send({ message: '通知服务未就绪' });
+      const body = (req.body ?? {}) as { taskId?: number; channelId?: number | null };
+      const taskId = Number(body.taskId);
+      if (!Number.isSafeInteger(taskId) || taskId < 1) {
+        return reply.code(400).send({ message: '请选择有效的已完成任务' });
+      }
+      let channelId: number | undefined;
+      if (body.channelId !== undefined && body.channelId !== null && String(body.channelId) !== '') {
+        channelId = Number(body.channelId);
+        if (!Number.isSafeInteger(channelId) || channelId < 1) {
+          return reply.code(400).send({ message: '无效的通知渠道 ID' });
+        }
+      }
+      try {
+        return await sender.pushTask(taskId, channelId !== undefined ? { channelId } : undefined);
+      } catch (err) {
+        return handle(err, reply);
+      }
+    });
+
     app.get('/api/notifications/logs', async (req) => {
       const query = req.query as { taskId?: string; limit?: string };
       if (!sender) return [];

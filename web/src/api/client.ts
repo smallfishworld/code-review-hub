@@ -83,6 +83,8 @@ export interface Repo {
   username?: string;
   branch?: string;
   reviewConcurrency: number;
+  preReviewCommand?: string;
+  postReviewCommand?: string;
   /** Ordered model pool; empty = inherit the global default provider. */
   providerIds: number[];
   providerLabels: string[];
@@ -243,6 +245,22 @@ export interface NotificationLog {
   status: 'sent' | 'failed';
   detail: string | null;
   createdAt: string;
+}
+
+export interface ManualPushChannelResult {
+  channelId: number;
+  channelName: string;
+  channelType: string;
+  ok: boolean;
+  error?: string;
+}
+
+export interface ManualPushResult {
+  taskId: number;
+  ok: boolean;
+  sent: number;
+  failed: number;
+  results: ManualPushChannelResult[];
 }
 
 export type Permission =

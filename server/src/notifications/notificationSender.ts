@@ -2,7 +2,7 @@ import type Database from 'better-sqlite3';
 import type { TaskRecord } from '../tasks/taskQueue.js';
 import type { TaskEventHub } from '../tasks/taskEvents.js';
 import type { ReportService } from '../tasks/reportService.js';
-import type { ChannelService, ChannelDto } from './channelService.js';
+import { ChannelError, type ChannelService, type ChannelDto } from './channelService.js';
 import type { EmailChannel } from './emailChannel.js';
 import type { ChatChannel } from './chatChannel.js';
 import type { GatewayChannel } from './gatewayChannel.js';
@@ -46,6 +46,22 @@ export interface NotificationLogEntry {
   status: 'sent' | 'failed';
   detail: string | null;
   createdAt: string;
+}
+
+export interface ManualPushChannelResult {
+  channelId: number;
+  channelName: string;
+  channelType: string;
+  ok: boolean;
+  error?: string;
+}
+
+export interface ManualPushResult {
+  taskId: number;
+  ok: boolean;
+  sent: number;
+  failed: number;
+  results: ManualPushChannelResult[];
 }
 
 const defaultSleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
@@ -127,6 +143,71 @@ export class NotificationSender {
         })
       )
     );
+  }
+
+  /**
+   * Manually push a completed task's report to either a specific channel or
+   * all enabled channels, bypassing the automatic trigger rule.
+   */
+  async pushTask(taskId: number, options?: { channelId?: number }): Promise<ManualPushResult> {
+    if (!Number.isSafeInteger(taskId) || taskId < 1) {
+      throw new ChannelError('无效的任务 ID', 400);
+    }
+    const row = this.db.prepare('SELECT * FROM task WHERE id = ?').get(taskId) as
+      | Record<string, unknown>
+      | undefined;
+    if (!row) throw new ChannelError('任务不存在', 404);
+    if (row.status !== 'succeeded') {
+      throw new ChannelError('仅支持推送已完成的评审任务报告', 400);
+    }
+
+    const targetChannels: ChannelDto[] =
+      options?.channelId !== undefined
+        ? [this.channels.get(options.channelId)]
+        : this.channels.enabledChannels();
+
+    if (targetChannels.length === 0) {
+      throw new ChannelError('没有已启用的通知渠道，请先启用至少一个渠道或指定推送渠道', 400);
+    }
+
+    const task: TaskRecord = {
+      id: row.id as number,
+      repoId: row.repo_id as number,
+      node: row.node as string,
+      trigger: row.trigger as TaskRecord['trigger'],
+      status: row.status as TaskRecord['status'],
+      sourceVersion: (row.source_version as number | undefined) ?? 0,
+      monitorRuleId: (row.monitor_rule_id as number | null) ?? undefined,
+      engineId: (row.engine_id as number | null) ?? undefined,
+      providerId: (row.provider_id as number | null) ?? undefined,
+      providerLabel: (row.provider_label as string | null) ?? undefined,
+      author: (row.author as string | null) ?? undefined,
+      commitMessage: (row.commit_message as string | null) ?? undefined,
+      commitDate: (row.commit_date as string | null) ?? undefined,
+      error: (row.error as string | null) ?? undefined,
+      ocrExitCode: (row.ocr_exit_code as number | null) ?? undefined,
+      startedAt: (row.started_at as string | null) ?? undefined,
+      finishedAt: (row.finished_at as string | null) ?? undefined,
+      createdAt: row.created_at as string,
+    };
+
+    const context = this.buildContext(task);
+    const results = await Promise.all(
+      targetChannels.map(async (channel): Promise<ManualPushChannelResult> => {
+        const outcome = await this.deliver(channel, context, task.id, { manual: true });
+        return {
+          channelId: channel.id,
+          channelName: channel.name,
+          channelType: channel.type,
+          ok: outcome.ok,
+          ...(outcome.error ? { error: outcome.error } : {}),
+        };
+      })
+    );
+
+    const sent = results.filter((r) => r.ok).length;
+    const failed = results.length - sent;
+    return { taskId: task.id, ok: failed === 0, sent, failed, results };
   }
 
   /** Resolve admin identifiers for failure / registration alerts (never the commit developer). */
@@ -265,8 +346,8 @@ export class NotificationSender {
     channel: ChannelDto,
     context: NotificationContext,
     taskId: number,
-    opts?: { isFailureAlert?: boolean; adminEmails?: string[] }
-  ): Promise<void> {
+    opts?: { isFailureAlert?: boolean; adminEmails?: string[]; manual?: boolean }
+  ): Promise<{ ok: boolean; error?: string }> {
     let lastError = '';
     for (let attempt = 1; attempt <= this.attempts; attempt++) {
       try {
@@ -292,8 +373,8 @@ export class NotificationSender {
         } else {
           await this.chat.send(channel.id, context);
         }
-        this.log(taskId, channel.id, 'sent', null);
-        return;
+        this.log(taskId, channel.id, 'sent', opts?.manual ? '手动推送' : null);
+        return { ok: true };
       } catch (err) {
         lastError = err instanceof Error ? err.message : String(err);
         if (attempt < this.attempts) {
@@ -302,7 +383,11 @@ export class NotificationSender {
         }
       }
     }
-    this.log(taskId, channel.id, 'failed', `重试 ${this.attempts} 次后失败：${lastError}`);
+    const detail = opts?.manual
+      ? `手动推送失败（重试 ${this.attempts} 次）：${lastError}`
+      : `重试 ${this.attempts} 次后失败：${lastError}`;
+    this.log(taskId, channel.id, 'failed', detail);
+    return { ok: false, error: lastError };
   }
 
   /** Record a manual test-send attempt (task_id = NULL) in notification_log. */
