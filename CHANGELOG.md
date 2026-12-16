@@ -5,6 +5,16 @@ When preparing a new release, add a `## [X.Y.Z] - YYYY-MM-DD` section with `### 
 
 ---
 
+## [Unreleased]
+
+### English
+
+- OCR and Pi now share retry classification and bounded exponential backoff. Pi honors Retry-After on HTTP 429. Recovered OCR warnings, file names, usage counts and explicit quota exhaustion no longer trigger rate-limit retries.
+
+### 简体中文
+
+- OCR 和 Pi 共用失败分类与有上限的指数退避，Pi 优先遵守 HTTP 429 返回的 Retry-After。已恢复的 OCR 警告、文件名、用量统计和明确的额度耗尽不再触发限流重试。
+
 ## [0.2.6] - 2026-12-16
 
 ### English

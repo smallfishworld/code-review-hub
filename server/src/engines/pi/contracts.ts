@@ -1,3 +1,4 @@
+import type { ReviewFailure } from '../../tasks/rateLimit.js';
 import type { OcrProviderSettings } from '../../providers/ocrProviderConfig.js';
 import type { NormalizedReport } from '../types.js';
 
@@ -69,4 +70,4 @@ export interface PiJob extends Omit<PiInput, keyof PiChunk> {
   chunks: PiChunk[];
 }
 
-export type PiReply = { ok: true; result: PiResult } | { ok: false; error: string; retryable: boolean };
+export type PiReply = { ok: true; result: PiResult } | { ok: false; error: string; retryable: boolean; failure?: ReviewFailure };

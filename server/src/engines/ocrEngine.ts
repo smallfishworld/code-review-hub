@@ -382,8 +382,7 @@ export class OcrEngine implements ReviewEngine {
       // Retry only when the CLI rejected the file option before doing any work.
       const inlineArgs = args.slice(0, -2);
       inlineArgs.push('--background', req.requirementText!.slice(0, 6000));
-      const retry = await this.runOcrWithConfig(inlineArgs, ctx, provider, req.mcpServers ?? null);
-      return retry.exitCode === 0 ? retry : { ...retry, rateLimited: retry.rateLimited || result.rateLimited };
+      return await this.runOcrWithConfig(inlineArgs, ctx, provider, req.mcpServers ?? null);
     } finally {
       if (tmpDir) rmSync(tmpDir, { recursive: true, force: true });
     }

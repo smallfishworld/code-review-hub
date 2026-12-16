@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { openDatabase } from '../db/database.js';
 import { TaskQueue, isRateLimitedFailure, isRetryableFailure, type TaskRecord, type TaskSpawnHandler } from './taskQueue.js';
 import { setRepoProviderPool } from '../providers/pool.js';
+import { parseRetryAfter, retryDelay } from './rateLimit.js';
 import { LogService } from '../logs/logService.js';
 import type Database from 'better-sqlite3';
 
@@ -17,6 +18,8 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
   q?.stop();
   db?.close();
   rmSync(dir, { recursive: true, force: true });
@@ -438,46 +441,62 @@ describe('TaskQueue lifecycle', () => {
     expect(isRateLimitedFailure(null)).toBe(false);
   });
 
-  it('waits out the quota window before retrying a rate-limited review', async () => {
-    db.prepare(
-      "INSERT INTO setting (key, value) VALUES ('review_auto_retries', '2') ON CONFLICT(key) DO UPDATE SET value = '2'"
-    ).run();
-    const repoId = seedRepo(db);
+  it.each([
+    ['engine flag', { rateLimited: true }, 'Error: review incomplete', [40, 80]],
+    ['text only', {}, 'POST "https://gw/v1/chat/completions": 429 Too Many Requests\nError: review incomplete', [40, 80]],
+    ['normalized', { failure: { kind: 'rate-limit' } }, 'Error: review incomplete', [40, 80]],
+    ['Retry-After', { failure: { kind: 'rate-limit', retryAfterMs: 7000 } }, 'try later', [7000, 7000]],
+    ['transient', { failure: { kind: 'transient' } }, 'connection reset', [3000, 3000]],
+  ] as const)('schedules %s retries exactly at each deadline', async (name, hints, error, waits) => {
+    vi.useFakeTimers();
+    vi.spyOn(Math, 'random').mockReturnValue(0);
+    db.prepare("INSERT OR REPLACE INTO setting (key, value) VALUES ('review_auto_retries','2')").run();
     const logs = new LogService(100);
-    const attemptsAt: number[] = [];
-    q = new TaskQueue(db, async () => {
-      attemptsAt.push(Date.now());
-      // Task #32 of 2026-12-16: no 429 is left in the error text, so only the
-      // engine-side flag can tell this apart from an environmental failure.
-      return attemptsAt.length < 3
-        ? { exitCode: 1, error: 'Error: review incomplete: 8 of 10 selected item(s) failed', rateLimited: true }
-        : { exitCode: 0 };
-    }, 1, logs, undefined, 3000, 40);
-    const t = q.enqueue(repoId, 'r-limited', 'manual', 'dev-a');
+    let attempts = 0;
+    q = new TaskQueue(db, async () => ++attempts < 3
+      ? { exitCode: 1, error, ...hints }
+      : { exitCode: 0 }, 1, logs, undefined, 3000, 40);
+    const task = q.enqueue(seedRepo(db), 'r-limited', 'manual');
+    await vi.advanceTimersByTimeAsync(0);
+    for (const [index, ms] of waits.entries()) {
+      await vi.advanceTimersByTimeAsync(ms - 1);
+      expect(attempts).toBe(index + 1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(attempts).toBe(index + 2);
+    }
     await q.idle();
-    expect(q.get(t.id).status).toBe('succeeded');
-    // Each wait is a multiple of the rate-limit delay, never the plain 3s one.
-    expect(attemptsAt[1] - attemptsAt[0]).toBeGreaterThanOrEqual(40);
-    expect(attemptsAt[2] - attemptsAt[1]).toBeGreaterThanOrEqual(80);
-    expect(attemptsAt[2] - attemptsAt[0]).toBeLessThan(3000);
-    expect(logs.recent({ src: 'task' }).items.filter((line) => line.msg.includes('检测到模型限流（HTTP 429）'))).toHaveLength(2);
+    expect(q.get(task.id).status).toBe('succeeded');
+    const lines = logs.recent({ src: 'task' }).items.filter((line) => line.msg.includes('检测到模型限流（HTTP 429）'));
+    expect(lines).toHaveLength(name === 'transient' ? 0 : 2);
+  });
 
-    // An engine that only reports text gets the same wait when the text names the 429.
-    const textAttemptsAt: number[] = [];
-    const q2 = new TaskQueue(db, async () => {
-      textAttemptsAt.push(Date.now());
-      return textAttemptsAt.length < 2
-        ? {
-            exitCode: 1,
-            error: 'POST "https://gw/v1/chat/completions": 429 Too Many Requests\nError: review incomplete: 3 of 7 selected item(s) failed',
-          }
-        : { exitCode: 0 };
-    }, 1, undefined, undefined, 3000, 40);
-    const t2 = q2.enqueue(repoId, 'r-limited-text', 'manual', 'dev-a');
-    await q2.idle();
-    expect(q2.get(t2.id).status).toBe('succeeded');
-    expect(textAttemptsAt[1] - textAttemptsAt[0]).toBeGreaterThanOrEqual(40);
-    q2.stop();
+  it.each([
+    ['negative engine flag', { rateLimited: false }],
+    ['permanent', { failure: { kind: 'permanent' } }],
+    ['exhausted quota', { failure: { kind: 'quota-exhausted' } }],
+    ['retry veto', { retryable: false, rateLimited: true }],
+  ] as const)('does not override %s by scanning a misleading error tail', async (_, hints) => {
+    db.prepare("INSERT OR REPLACE INTO setting (key, value) VALUES ('review_auto_retries','1')").run();
+    const executor = vi.fn(async () => ({
+      exitCode: 1, error: 'LLM completion error: 429 Too Many Requests\nError: review incomplete', ...hints,
+    }));
+    q = new TaskQueue(db, executor, 1, undefined, undefined, 1, 1);
+    const task = q.enqueue(seedRepo(db), 'r-incomplete', 'manual');
+    await q.idle();
+    expect(executor).toHaveBeenCalledTimes(1);
+    expect(q.get(task.id).status).toBe('failed');
+  });
+
+  it('parses Retry-After, bounds automatic waits and caps positive jitter', () => {
+    const now = Date.parse('2026-12-16T00:00:00Z');
+    expect(parseRetryAfter('7')).toBe(7000);
+    expect(parseRetryAfter('Wed, 16 Dec 2026 00:01:00 GMT', now)).toBe(60_000);
+    expect(parseRetryAfter('-3')).toBeUndefined();
+    expect(parseRetryAfter('wait 7 seconds')).toBeUndefined();
+    expect(retryDelay({ kind: 'rate-limit', retryAfterMs: 3_600_000 }, 0, 3000, 60_000)).toBeNull();
+    vi.spyOn(Math, 'random').mockReturnValue(0.5);
+    expect(retryDelay({ kind: 'rate-limit' }, 2, 3000, 60_000)).toBe(252_000);
+    expect(retryDelay({ kind: 'rate-limit' }, 3, 3000, 60_000)).toBe(300_000);
   });
 
   it('can be cancelled while waiting out a rate limit', async () => {
