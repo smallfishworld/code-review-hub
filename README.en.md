@@ -42,7 +42,7 @@ Pick a repository you use and verify the full end-to-end flow: **Push code → A
 
 ### Install `ocr`
 
-Hub v0.2.4 portable packages bundle [OCR v1.14.5-svn.2](https://github.com/smallfishworld/open-code-review-svn/releases/tag/v1.14.5-svn.2). The npm commands below are for installing Hub from source.
+Hub v0.2.7 portable packages bundle [OCR v1.14.5-svn.3](https://github.com/smallfishworld/open-code-review-svn/releases/tag/v1.14.5-svn.3). The npm commands below are for installing Hub from source.
 
 ```bash
 npm install -g @smallfishworld/open-code-review-svn@1.14.5-svn.1
