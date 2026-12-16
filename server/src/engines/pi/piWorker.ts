@@ -1,6 +1,7 @@
 import type { PiJob, PiReply, PiResult, PiStats } from './contracts.js';
 import type { NormalizedIssue } from '../types.js';
-import { runPiReview, scrubPiError } from './piRuntime.js';
+import { canRetry, type ReviewFailure } from '../../tasks/rateLimit.js';
+import { PiReviewError, runPiReview, scrubPiError } from './piRuntime.js';
 import { mergePiIssues } from './piTools.js';
 
 /** Appended to the summary when unreviewable files were left out of the patch. */
@@ -51,10 +52,15 @@ process.once('message', async (job: PiJob) => {
     reply = { ok: true, result: await review(job, abort.signal) };
   } catch (err) {
     const error = scrubPiError(err, job.provider.apiKey).slice(0, 600);
+    const failure: ReviewFailure = (err instanceof PiReviewError && err.failure) || {
+      kind: /ECONNRESET|ECONNREFUSED|ETIMEDOUT|fetch failed|temporarily unavailable/i.test(error)
+        ? 'transient' : 'permanent',
+    };
     reply = {
       ok: false,
       error,
-      retryable: /\b(408|429|5\d\d)\b|ECONNRESET|ECONNREFUSED|ETIMEDOUT|fetch failed|rate limit|temporarily unavailable/i.test(error),
+      failure,
+      retryable: canRetry(failure),
     };
   }
   if (process.connected) process.send!(reply, () => process.disconnect?.());

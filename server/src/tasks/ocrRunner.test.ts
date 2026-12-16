@@ -324,7 +324,7 @@ process.exit(1);`);
 
   it('still flags a line that arrives split across chunks and without a trailing newline', async () => {
     const result = await runScriptedOcr(`
-const line = '[ocr] Review filter failed for group "b.c": POST "https://gw/v1/chat/completions": 429 Too Many Requests {}';
+const line = '[ocr] Subtask error for group "b.c": POST "https://gw/v1/chat/completions": 429 Too Many Requests {}';
 const cut = line.indexOf('429') + 1; // split inside the status code
 process.stderr.write(line.slice(0, cut));
 setTimeout(() => {
@@ -333,6 +333,44 @@ setTimeout(() => {
 }, 30);`);
     expect(result.exitCode).toBe(1);
     expect(result.rateLimited).toBe(true);
+  });
+
+  it.each([
+    ['path', '[ocr] Subtask error for group "src/rateLimit.ts": read SVN revision file failed'],
+    ['number', '[ocr] Subtask error for group "src/component-429.c": svn cat failed'],
+    ['recovered', '[ocr] LLM retries: request 3 attempt 1 rate limited, attempt 2 ok'],
+    ['plain output', 'rate-limit.ts\\n429'],
+    ['tokens', '{"summary":{"input_tokens":429}}'],
+    ['HTTP 401', '[ocr] Subtask error for group "src/rate-limit.ts": LLM completion error: POST "https://gw/rate-limit": 401 Unauthorized'],
+    ['mixed terminal', '[ocr] Subtask error for group "b.c": svn cat failed\n[ocr] Subtask error for group "a.c": LLM completion error: 429 Too Many Requests'],
+    ['filter', '[ocr] Review filter failed for group "b.c": POST "https://gw/v1": 429 Too Many Requests'],
+    ['mixed SVN', '[ocr] Review filter failed for group "a.c": 429 Too Many Requests\n[ocr] Subtask error for group "b.c": read SVN revision file: svn cat failed'],
+    ['mixed model', '[ocr] Round 2 failed for group "a.c": 429 Too Many Requests (keeping earlier findings)\n[ocr] Subtask error for group "b.c": LLM completion error: POST "https://gw/v1": 401 Unauthorized'],
+    ['round', '[ocr] Round 2 failed for group "b.c": 429 Too Many Requests (keeping earlier findings)'],
+  ])('does not rerun an incomplete review due to irrelevant %s text', async (_, line) => {
+    db.prepare("INSERT OR REPLACE INTO setting (key, value) VALUES ('review_auto_retries','1')").run();
+    const repoId = seedGitRepo(db);
+    let attempts = 0;
+    const queue = new TaskQueue(db, async () => {
+      attempts++;
+      return runScriptedOcr(`
+        console.error(${JSON.stringify(line)});
+        console.error('Error: review incomplete: 1 of 2 selected item(s) failed');
+        process.exitCode = 1;`);
+    }, 1, undefined, undefined, 1, 1);
+    const t = queue.enqueue(repoId, 'abc', 'manual');
+    await queue.idle();
+    queue.stop();
+    expect(queue.get(t.id).status).toBe('failed');
+    expect(attempts).toBe(1);
+  });
+
+  it('does not retry a hard quota even if a separate group is throttled', async () => {
+    const result = await runScriptedOcr(`
+      console.error('[ocr] Subtask error for group "a.c": LLM completion error: 429 Too Many Requests');
+      console.error('[ocr] Subtask error for group "b.c": LLM completion error: POST "https://gw/v1": 429 Too Many Requests {"code":"insufficient_quota"}');
+      process.exitCode = 1;`);
+    expect(result).toMatchObject({ rateLimited: false, failure: { kind: 'quota-exhausted' } });
   });
 
   it('does not count rate-limited retries that ocr recovered from', async () => {

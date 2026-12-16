@@ -32,7 +32,7 @@ let engine: number;
 let provider: number;
 let apiBase: string;
 let requests: string[];
-let mode: 'submit' | 'hang' | 'text' | '401' | 'recover';
+let mode: 'submit' | 'hang' | 'text' | '401' | 'recover' | '429' | 'quota';
 let started: Promise<void>;
 /** Review returned for the n-th model request; falls back to the default review. */
 let reviews: Record<number, object>;
@@ -73,6 +73,11 @@ beforeEach(async () => {
     if (mode === 'recover' && requests.length === 1) {
       res.writeHead(503, { 'content-type': 'application/json' });
       res.end(JSON.stringify({ error: { message: 'overloaded' } }));
+      return;
+    }
+    if (mode === '429' || mode === 'quota') {
+      res.writeHead(429, { 'content-type': 'application/json', 'Retry-After': '7' });
+      res.end(JSON.stringify({ error: { code: mode === 'quota' ? 'insufficient_quota' : 'rate_limit_exceeded', message: 'busy' } }));
       return;
     }
     if (mode === '401' || req.headers.authorization !== 'Bearer ' + key) {
@@ -252,6 +257,21 @@ describe('Pi engine through the hub', () => {
     expect(requests[0]).toContain('+1:hello');
     expect(requests[0]).not.toContain('unique-only-in-file');
     expect(requests[1]).toContain('1: unique-only-in-file');
+  });
+
+  it.each(['429', 'quota'] as const)('carries %s metadata through the real Pi worker', async (failure) => {
+    mode = failure;
+    const reply = await runPiJob({
+      workspacePath: dir, node: 'test', chunks: [{ diff: '+first', changedFiles: ['example.txt'] }],
+      provider: { name: 'local', apiBase, apiKey: key, protocol: 'openai', model: 'fixture' },
+      config: { ...PI_DEFAULTS },
+    }, undefined, () => {});
+    expect(requests).toHaveLength(1);
+    expect(reply).toMatchObject({
+      ok: false,
+      retryable: failure === '429',
+      failure: failure === '429' ? { kind: 'rate-limit', retryAfterMs: 7000 } : { kind: 'quota-exhausted' },
+    });
   });
 
   it('redacts the transmitted key when stored credentials have whitespace', async () => {

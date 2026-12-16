@@ -1,3 +1,4 @@
+import { StringDecoder } from 'node:string_decoder';
 import { spawn } from 'node:child_process';
 import type { TaskRecord } from './taskQueue.js';
 import type Database from 'better-sqlite3';
@@ -11,7 +12,7 @@ import { which } from '../deps/which.js';
 import type { LogService } from '../logs/logService.js';
 import { workspaceKey } from '../repos/sourceVersion.js';
 import { bindProcessAbort } from '../vcs/processAbort.js';
-import { isRateLimitedOcrLine } from './rateLimit.js';
+import { mergeFailure, ocrLineFailure, type FailureHints, type ReviewFailure } from './rateLimit.js';
 
 /**
  * Executes review tasks by invoking the `ocr` CLI.
@@ -39,12 +40,10 @@ export interface OcrRunnerOptions {
   logs?: LogService;
 }
 
-export interface OcrRunResult {
+export interface OcrRunResult extends FailureHints {
   exitCode: number;
   error?: string;
   reportPath?: string;
-  /** ocr reported a model request rejected for rate limiting (HTTP 429); set on failure. */
-  rateLimited?: boolean;
 }
 
 export interface RepoAuthInfo {
@@ -195,11 +194,10 @@ export class OcrRunner {
   executor = async (
     task: TaskRecord,
     onSpawn: (child: { kill: (signal?: string) => void }) => void
-  ): Promise<{ exitCode: number; error?: string; rateLimited?: boolean }> => {
+  ): Promise<OcrRunResult> => {
     const auth = loadRepoAuth(this.db, this.credentials, task.repoId, task.sourceVersion);
     const reportPath = join(this.opts.dataDir, 'reports', `${task.id}.json`);
-    const result = await this.run(task, auth, reportPath, onSpawn);
-    return { exitCode: result.exitCode, error: result.error, rateLimited: result.rateLimited };
+    return this.run(task, auth, reportPath, onSpawn);
   };
 
   /** One review run: prepare local copy, invoke ocr, capture output. */
@@ -375,23 +373,28 @@ export class OcrRunner {
       // the report dump that follows a 429 regularly pushes the 429 line out
       // of it (observed in production). A line can be split across chunks, so
       // every chunk is scanned joined to the line still in progress.
-      let rateLimited = false;
+      let failure: ReviewFailure | undefined;
+      const decoder = { stdout: new StringDecoder('utf8'), stderr: new StringDecoder('utf8') };
       const unfinished: { stderr: string; stdout: string } = { stderr: '', stdout: '' };
       const scan = (stream: 'stderr' | 'stdout', text: string) => {
-        if (rateLimited) return;
+        if (failure?.kind === 'quota-exhausted') return;
         const lines = (unfinished[stream] + text).split(/\r?\n/);
-        unfinished[stream] = lines.pop() ?? '';
-        rateLimited = lines.some(isRateLimitedOcrLine);
+        // Keep the prefix (status and provider error), never an unbounded JSON dump.
+        unfinished[stream] = (lines.pop() ?? '').slice(0, 16_384);
+        for (const line of lines) {
+          failure = mergeFailure(failure, ocrLineFailure(line));
+          if (failure?.kind === 'quota-exhausted') break;
+        }
       };
       child.stderr?.on('data', (d: Buffer) => {
-        const text = d.toString('utf8');
+        const text = decoder.stderr.write(d);
         stderr += text;
         if (stderr.length > 16_384) stderr = stderr.slice(-16_384);
         scan('stderr', text);
         this.logOcrOutput(taskId, text, 'error');
       });
       child.stdout?.on('data', (d: Buffer) => {
-        const text = d.toString('utf8');
+        const text = decoder.stdout.write(d);
         stdout += text;
         if (stdout.length > 16_384) stdout = stdout.slice(-16_384);
         scan('stdout', text);
@@ -432,11 +435,13 @@ export class OcrRunner {
         }
         else {
           // The last line may arrive without a trailing newline.
-          rateLimited ||= isRateLimitedOcrLine(unfinished.stderr) || isRateLimitedOcrLine(unfinished.stdout);
+          scan('stderr', decoder.stderr.end() + '\n');
+          scan('stdout', decoder.stdout.end() + '\n');
           resolve({
             exitCode: timedOut ? -1 : code ?? -1,
             error: describeOcrFailure(code, timedOut, timeoutMs, stderr, stdout),
-            rateLimited,
+            failure,
+            rateLimited: failure?.kind === 'rate-limit',
           });
         }
       });

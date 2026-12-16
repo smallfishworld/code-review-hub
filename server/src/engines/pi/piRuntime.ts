@@ -6,7 +6,14 @@ import type { PiInput, PiResult, PiStats } from './contracts.js';
 import { parseChunk } from './piAnchors.js';
 import { completionRoom, DEFAULT_CONTEXT_WINDOW, estimateTokens, outputOverrunLimit, piLimitsFor } from './piLimits.js';
 import { createPiModelRuntime } from './piProvider.js';
+import { modelFailure, parseRetryAfter, type ReviewFailure } from '../../tasks/rateLimit.js';
 import { createPiTools } from './piTools.js';
+
+export class PiReviewError extends Error {
+  constructor(message: string, readonly failure: ReviewFailure | undefined, cause: unknown) {
+    super(message, { cause });
+  }
+}
 
 function abortError(signal: AbortSignal): Error {
   if (signal.reason instanceof Error) return signal.reason;
@@ -127,7 +134,12 @@ export async function runPiReview(input: PiInput, signal: AbortSignal): Promise<
   const toolDefs = tools.map((tool) => [tool.name, tool.description, tool.parameters]);
   const promptTokens = (context: { systemPrompt?: string; messages?: unknown }): number =>
     estimateTokens(JSON.stringify([context.systemPrompt ?? '', context.messages ?? [], toolDefs]));
+  let status: number | undefined;
+  let retryAfterMs: number | undefined;
   const streamFn: StreamFn = (model, context, options) => {
+    // A failed earlier turn is not evidence about the final one.
+    status = undefined;
+    retryAfterMs = undefined;
     const requestOutputLimit = completionRoom(limits, promptTokens(context));
     if (requestOutputLimit <= 0) {
       throw new Error('Pi review stopped: prompt leaves no room for a completion in the declared context window');
@@ -137,6 +149,11 @@ export async function runPiReview(input: PiInput, signal: AbortSignal): Promise<
       fetch: provider.fetch,
       timeoutMs: timeoutSec * 1_000,
       maxRetries: 0,
+      onResponse: async (response, responseModel) => {
+        status = response.status;
+        retryAfterMs = parseRetryAfter(response.headers['retry-after']);
+        await options?.onResponse?.(response, responseModel);
+      },
       maxRetryDelayMs: 0,
       onPayload: async (payload, payloadModel) => {
         const transformed = await options?.onPayload?.(payload, payloadModel) ?? payload;
@@ -228,7 +245,8 @@ export async function runPiReview(input: PiInput, signal: AbortSignal): Promise<
     if (signal.aborted) throw abortError(signal);
     if (timedOut) throw new Error(`Pi review timed out after ${timeoutSec} seconds`, { cause: error });
     const message = scrubPiError(error, input.provider.apiKey);
-    throw new Error(`Pi review failed: ${message}`, { cause: error });
+    const failure = modelFailure(message, status, retryAfterMs);
+    throw new PiReviewError('Pi review failed: ' + message, failure, error);
   } finally {
     clearTimeout(timer);
     signal.removeEventListener('abort', abortFromCaller);

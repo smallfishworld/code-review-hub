@@ -6,7 +6,7 @@ import { resolveEngineForRepo } from '../engines/resolver.js';
 import type { PiStats } from '../engines/pi/contracts.js';
 import { pickPiProvider } from '../engines/pi/piSelection.js';
 import { pickProviderForTask } from '../providers/pool.js';
-import { isRateLimitedFailure } from './rateLimit.js';
+import { canRetry, classifyFailure, retryDelay, type FailureHints, type ReviewFailure } from './rateLimit.js';
 import type { CompletedReviewReport, ReportService } from './reportService.js';
 
 export { isRateLimitedFailure } from './rateLimit.js';
@@ -46,13 +46,10 @@ export interface TaskRecord {
 
 export type TaskSpawnHandler = (child: { kill: (signal?: string) => void }) => void;
 
-export interface TaskExecutionResult {
+export interface TaskExecutionResult extends FailureHints {
   exitCode: number;
   error?: string;
   report?: CompletedReviewReport;
-  retryable?: boolean;
-  /** The engine saw the model gateway reject requests for rate limiting. */
-  rateLimited?: boolean;
 }
 
 interface EnqueueContext {
@@ -130,10 +127,7 @@ export class TaskQueue extends EventEmitter {
     private readonly reports?: ReportService,
     /** Optional backoff between automatic retries (ms); defaults to 0 for tests. */
     private readonly retryDelayMs = 0,
-    /**
-     * Wait before retrying a rate-limited review, per retry (ms). A gateway
-     * quota recovers per minute, so the usual few seconds cannot be enough.
-     */
+    /** Base for rate-limit backoff when the provider gives no Retry-After (ms). */
     private readonly rateLimitRetryDelayMs = 60_000
   ) {
     super();
@@ -442,7 +436,7 @@ export class TaskQueue extends EventEmitter {
       let error: string | null = null;
       let exitCode: number | null = null;
       let attempts = 0;
-      let rateLimited = false;
+      let failure: ReviewFailure | undefined;
 
       for (let attempt = 0; attempt <= maxRetries; attempt++) {
         if (attempt > 0) {
@@ -467,9 +461,6 @@ export class TaskQueue extends EventEmitter {
 
         exitCode = result.exitCode;
         error = result.error ?? null;
-        // An engine that watched the gateway (ocr) knows for sure; otherwise
-        // fall back to the failure text (Pi only flags 429 as retryable).
-        rateLimited = result.rateLimited ?? isRateLimitedFailure(error);
         if (result.exitCode === 0) {
           if (this.reports) {
             try {
@@ -493,13 +484,18 @@ export class TaskQueue extends EventEmitter {
           finalStatus = 'failed';
         }
 
+        failure = classifyFailure(result, error, exitCode);
+        if (failure.kind === 'quota-exhausted') {
+          error = '模型额度已耗尽，请检查额度或更换模型: ' + (error ?? '');
+        }
         if (attempt < maxRetries) {
           // A retry reruns the whole review against the same repository. When
           // the failure is environmental (SVN server unreachable, tool reads
           // failing, review incomplete) the rerun hits the same wall and burns
           // up to the full task timeout again — #18 did exactly that for ~1h.
           // Only retry failures that a fresh run can plausibly fix.
-          if (!(result.retryable ?? (rateLimited || isRetryableFailure(error, exitCode)))) {
+          const delayMs = retryDelay(failure, attempt, this.retryDelayMs, this.rateLimitRetryDelayMs);
+          if (result.retryable === false || delayMs === null) {
             this.logs?.warn(
               'task',
               `#${task.id} 失败原因不可通过重试修复，跳过自动重试: ${error ?? `exit=${exitCode}`}`
@@ -510,10 +506,7 @@ export class TaskQueue extends EventEmitter {
             'task',
             `#${task.id} 第 ${attempt + 1} 次尝试失败（${error ?? `exit=${exitCode}`}），准备重试`
           );
-          // A rate-limited review has to wait out the gateway's quota window,
-          // which is why ocr's own retries (~15s in total) cannot save it.
-          const delayMs = rateLimited ? this.rateLimitRetryDelayMs * (attempt + 1) : this.retryDelayMs;
-          if (rateLimited) {
+          if (failure.kind === 'rate-limit') {
             this.logs?.warn(
               'task',
               `#${task.id} 检测到模型限流（HTTP 429），等待 ${Math.ceil(delayMs / 1000)} 秒后进行第 ${attempt + 1}/${maxRetries} 次自动重试`
@@ -545,7 +538,7 @@ export class TaskQueue extends EventEmitter {
               : '';
           // The 429 line is often truncated out of the ocr error text, so
           // say what happened here.
-          const limitNote = rateLimited ? '模型限流（HTTP 429）: ' : '';
+          const limitNote = failure?.kind === 'rate-limit' ? '模型限流（HTTP 429）: ' : '';
           this.logs?.error('task', `#${task.id} 评审失败${retryNote}: ${limitNote}${error ?? '无错误详情'}`);
         }
         const finalTask = this.get(task.id);
@@ -608,14 +601,7 @@ export class TaskQueue extends EventEmitter {
  * cause clears on its own once the gateway quota window resets.
  */
 export function isRetryableFailure(error: string | null, exitCode: number | null): boolean {
-  if (!error) return exitCode !== 0;
-  if (isRateLimitedFailure(error)) return true;
-  // Environment / repository problems: deterministic on rerun.
-  if (/review incomplete/i.test(error)) return false;
-  if (/read SVN revision file|svn cat|svn info url|SVN 服务器访问超时|SVN 凭据/i.test(error)) return false;
-  if (/工作副本准备失败|CodeGraph .*失败|无法启动 ocr|仓库地址协议/i.test(error)) return false;
-  // A timeout may be a one-off slow LLM call; allow one more attempt.
-  return true;
+  return canRetry(classifyFailure({}, error, exitCode));
 }
 
 function sleepWithSignal(ms: number, signal: AbortSignal): Promise<void> {

@@ -1,3 +1,4 @@
+import type { FailureHints } from '../tasks/rateLimit.js';
 import type { PiStats } from './pi/contracts.js';
 import type { TaskRecord, TaskSpawnHandler } from '../tasks/taskQueue.js';
 
@@ -86,11 +87,8 @@ export interface ReviewRequest {
   degraded?: string[];
 }
 
-export interface EngineRawResult {
+export interface EngineRawResult extends FailureHints {
   exitCode: number;
-  retryable?: boolean;
-  /** The engine observed the model gateway rejecting requests for rate limiting. */
-  rateLimited?: boolean;
   piStats?: PiStats;
   error?: string;
 }

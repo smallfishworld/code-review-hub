@@ -80,7 +80,7 @@ export class PiEngine implements ReviewEngine {
       }, this.deadline, ctx.onSpawn);
       ctx.signal?.throwIfAborted();
       if (this.deadline?.aborted) return { exitCode: -1, retryable: false, error: 'Pi 评审超时' };
-      if (!reply.ok) return { exitCode: -1, error: reply.error, retryable: reply.retryable };
+      if (!reply.ok) return { exitCode: -1, error: reply.error, retryable: reply.retryable, failure: reply.failure };
       writeFileSync(req.reportPath, JSON.stringify(reply.result.report), { mode: 0o600 });
       return { exitCode: 0, piStats: reply.result.stats };
     } catch (err) {
