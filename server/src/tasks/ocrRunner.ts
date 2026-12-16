@@ -11,6 +11,7 @@ import { which } from '../deps/which.js';
 import type { LogService } from '../logs/logService.js';
 import { workspaceKey } from '../repos/sourceVersion.js';
 import { bindProcessAbort } from '../vcs/processAbort.js';
+import { isRateLimitedOcrLine } from './rateLimit.js';
 
 /**
  * Executes review tasks by invoking the `ocr` CLI.
@@ -42,6 +43,8 @@ export interface OcrRunResult {
   exitCode: number;
   error?: string;
   reportPath?: string;
+  /** ocr reported a model request rejected for rate limiting (HTTP 429); set on failure. */
+  rateLimited?: boolean;
 }
 
 export interface RepoAuthInfo {
@@ -192,11 +195,11 @@ export class OcrRunner {
   executor = async (
     task: TaskRecord,
     onSpawn: (child: { kill: (signal?: string) => void }) => void
-  ): Promise<{ exitCode: number; error?: string }> => {
+  ): Promise<{ exitCode: number; error?: string; rateLimited?: boolean }> => {
     const auth = loadRepoAuth(this.db, this.credentials, task.repoId, task.sourceVersion);
     const reportPath = join(this.opts.dataDir, 'reports', `${task.id}.json`);
     const result = await this.run(task, auth, reportPath, onSpawn);
-    return { exitCode: result.exitCode, error: result.error };
+    return { exitCode: result.exitCode, error: result.error, rateLimited: result.rateLimited };
   };
 
   /** One review run: prepare local copy, invoke ocr, capture output. */
@@ -367,16 +370,31 @@ export class OcrRunner {
 
       let stderr = '';
       let stdout = '';
+      // Rate limiting is detected on the stream rather than on the error
+      // text: the task error keeps only the last 2000 chars of stderr, and
+      // the report dump that follows a 429 regularly pushes the 429 line out
+      // of it (observed in production). A line can be split across chunks, so
+      // every chunk is scanned joined to the line still in progress.
+      let rateLimited = false;
+      const unfinished: { stderr: string; stdout: string } = { stderr: '', stdout: '' };
+      const scan = (stream: 'stderr' | 'stdout', text: string) => {
+        if (rateLimited) return;
+        const lines = (unfinished[stream] + text).split(/\r?\n/);
+        unfinished[stream] = lines.pop() ?? '';
+        rateLimited = lines.some(isRateLimitedOcrLine);
+      };
       child.stderr?.on('data', (d: Buffer) => {
         const text = d.toString('utf8');
         stderr += text;
         if (stderr.length > 16_384) stderr = stderr.slice(-16_384);
+        scan('stderr', text);
         this.logOcrOutput(taskId, text, 'error');
       });
       child.stdout?.on('data', (d: Buffer) => {
         const text = d.toString('utf8');
         stdout += text;
         if (stdout.length > 16_384) stdout = stdout.slice(-16_384);
+        scan('stdout', text);
         this.logOcrOutput(taskId, text, 'info');
       });
 
@@ -412,11 +430,15 @@ export class OcrRunner {
         if (code === 0 && !timedOut) {
           resolve({ exitCode: 0, reportPath: args[args.indexOf('--output') + 1] });
         }
-        else
+        else {
+          // The last line may arrive without a trailing newline.
+          rateLimited ||= isRateLimitedOcrLine(unfinished.stderr) || isRateLimitedOcrLine(unfinished.stdout);
           resolve({
             exitCode: timedOut ? -1 : code ?? -1,
             error: describeOcrFailure(code, timedOut, timeoutMs, stderr, stdout),
+            rateLimited,
           });
+        }
       });
     });
   }

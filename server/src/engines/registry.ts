@@ -96,7 +96,7 @@ export function createEngine(
 ): ReviewEngine {
   if (row.kind === 'pi') return new PiEngine(row.id, row.name, row.config, db, credentials, opts.dataDir);
   if (row.kind !== 'ocr') throw new EngineNotSupportedError(row.kind);
-  return new OcrEngine(row.id, row.name, db, credentials, {
+  return new OcrEngine(row.id, row.name, row.config, db, credentials, {
     dataDir: opts.dataDir,
     logs: opts.logs,
   });

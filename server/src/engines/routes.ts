@@ -2,7 +2,9 @@ import type { FastifyInstance } from 'fastify';
 import type Database from 'better-sqlite3';
 import type { CredentialService } from '../crypto/credentialService.js';
 import { resolveProvider } from '../providers/ocrProviderConfig.js';
+import { parseOcrConfig } from './ocrConfig.js';
 import { parsePiConfig } from './pi/piConfig.js';
+import type { PiConfig } from './pi/contracts.js';
 import { testPiProvider } from './pi/piEngine.js';
 import {
   bootstrapEngines,
@@ -19,7 +21,7 @@ import {
  * Engine registry REST API (admin via the global auth guard):
  *   GET    /api/engines
  *   POST   /api/engines
- *   PUT    /api/engines/:id          (rename / enable / disable)
+ *   PUT    /api/engines/:id          (rename / enable / disable / config)
  *   DELETE /api/engines/:id
  *   POST   /api/engines/:id/default
  *   GET    /api/engines/:id/capabilities
@@ -32,10 +34,16 @@ export function buildEngineRoutes(
 ): { register: (app: FastifyInstance) => void } {
   const KINDS = ['ocr', 'pi', 'claude-code', 'codex', 'custom-http', 'custom-script'];
 
+  /** Type-specific settings kept in engine.config; kinds without an adapter have none. */
+  function parseConfig(kind: EngineRow['kind'], input: unknown) {
+    if (kind === 'pi') return parsePiConfig(input);
+    if (kind === 'ocr') return parseOcrConfig(input);
+    return undefined;
+  }
+
   function storedConfig(row: EngineRow) {
-    if (row.kind !== 'pi') return undefined;
     try {
-      return parsePiConfig(JSON.parse(row.config));
+      return parseConfig(row.kind, JSON.parse(row.config));
     } catch {
       return undefined; // A damaged row must not break the list or bypass validation.
     }
@@ -82,7 +90,8 @@ export function buildEngineRoutes(
       if (dup) return reply.code(409).send({ message: `引擎名称 ${name} 已存在` });
       let config = '{}';
       try {
-        if (body.kind === 'pi') config = JSON.stringify(parsePiConfig(body.config === undefined ? {} : body.config));
+        const parsed = parseConfig(body.kind as EngineRow['kind'], body.config === undefined ? {} : body.config);
+        if (parsed) config = JSON.stringify(parsed);
       } catch (err) {
         return reply.code(400).send({ message: (err as Error).message });
       }
@@ -111,9 +120,10 @@ export function buildEngineRoutes(
         if (dup) return reply.code(409).send({ message: `引擎名称 ${name} 已存在` });
       }
       let config = row.config;
-      if (body.config !== undefined && row.kind === 'pi') {
+      if (body.config !== undefined) {
         try {
-          config = JSON.stringify(parsePiConfig(body.config));
+          const parsed = parseConfig(row.kind, body.config);
+          if (parsed) config = JSON.stringify(parsed);
         } catch (err) {
           return reply.code(400).send({ message: (err as Error).message });
         }
@@ -163,7 +173,12 @@ export function buildEngineRoutes(
       const row = getEngineRow(db, Number((req.params as { id: string }).id));
       if (!row) return reply.code(404).send({ message: '引擎不存在' });
       if (row.kind !== 'pi' || !row.enabled) return reply.code(400).send({ message: '请选择已启用的 Pi 引擎' });
-      const config = storedConfig(row);
+      let config: PiConfig | undefined;
+      try {
+        config = parsePiConfig(JSON.parse(row.config));
+      } catch {
+        config = undefined;
+      }
       if (!config) return reply.code(400).send({ message: 'Pi 引擎配置无法读取，请重新保存配置' });
       const { providerId } = (req.body ?? {}) as { providerId?: number };
       if (providerId !== undefined && (!Number.isSafeInteger(providerId) || providerId < 1)) {

@@ -5,6 +5,18 @@ When preparing a new release, add a `## [X.Y.Z] - YYYY-MM-DD` section with `### 
 
 ---
 
+## [0.2.6] - 2026-12-16
+
+### English
+
+- Added per-engine concurrency settings for the `ocr` engine in **Review Engines**: **Concurrent file groups** (`--concurrency`, default 8) and **Max concurrent LLM requests** (`--llm-max-concurrency`, default 4, `0` = unlimited). `ocr` engines, which previously could not be edited in the console, now expose both fields; the request cap is skipped automatically on ocr builds without the flag. This bounds the request burst of a single review, which overran the per-minute quota (QPM) of rate-limited model gateways.
+- Rate-limited reviews (HTTP 429 from the model gateway) are now retried when automatic retries are enabled. The hub detects the 429 on the ocr output stream — it was regularly truncated out of the task error text — and waits out the gateway's quota window (60s before the first retry, plus 60s per further retry, cancellable) instead of failing immediately as a non-retryable `review incomplete`. Other failures keep the 3s retry delay, environmental failures stay non-retryable, and the final failure log names the rate limit.
+
+### 简体中文
+
+- 「评审引擎」页新增 ocr 引擎的并发设置：「分组并发数」（对应 `--concurrency`，默认 8）和「LLM 请求并发上限」（对应 `--llm-max-concurrency`，默认 4，`0` 表示不限制）。ocr 引擎此前无法在控制台编辑，现在可修改这两项；当前 ocr 不支持请求上限参数时自动跳过。该设置约束单个评审任务的请求突发，避免超出有每分钟调用次数（QPM）限制的模型网关额度。
+- 模型网关限流（HTTP 429）导致的评审失败改为可重试（需开启失败自动重试）。平台在 ocr 输出流上识别限流——此前 429 信息常被截出任务错误文本——并按网关的限流窗口等待（第一次重试前等 60 秒，之后每次递增 60 秒，可取消），不再当作不可重试的 `review incomplete` 直接失败。其他失败的重试间隔仍为 3 秒，环境类失败照旧不重试，最终失败日志会注明模型限流。
+
 ## [0.2.5] - 2026-12-15
 
 ### English

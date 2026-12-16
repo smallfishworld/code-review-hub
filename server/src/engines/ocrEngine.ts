@@ -18,6 +18,7 @@ import {
 } from '../providers/ocrProviderConfig.js';
 import { prepareReviewWorkspace, sampleIdentifiers, validatedNode, vcsOptions } from './reviewWorkspace.js';
 export { sampleIdentifiers, validatedNode } from './reviewWorkspace.js';
+import { OCR_DEFAULTS, parseOcrConfig, type OcrConfig } from './ocrConfig.js';
 import { workspaceKey } from '../repos/sourceVersion.js';
 import { parseOcrReport } from '../tasks/reportService.js';
 import { probeDependency } from '../deps/detector.js';
@@ -46,6 +47,9 @@ import type {
  *   `--requirement` memory injection (review continues without them).
  * - prepare() also collects the change set (files + sampled identifiers) as
  *   the retrieval input for project memory.
+ * - The engine's concurrency settings (engine.config) become
+ *   `--concurrency` / `--llm-max-concurrency`; the latter is skipped on an ocr
+ *   build without the flag.
  */
 
 /** Isolated HOME for the ocr child process and any VCS commands it starts. */
@@ -89,17 +93,20 @@ export class OcrEngine implements ReviewEngine {
   };
 
   private degraded: string[] = [];
+  private readonly config: OcrConfig;
   private readonly runner: OcrRunner;
 
   constructor(
     engineId: number,
     name: string,
+    config: string,
     private readonly db: Database.Database,
     private readonly credentials: CredentialService,
     private readonly opts: OcrEngineOptions
   ) {
     this.engineId = engineId;
     this.name = name;
+    this.config = parseEngineConfig(config, name, opts.logs);
     this.runner = new OcrRunner(db, credentials, {
       dataDir: opts.dataDir,
       ocrBin: opts.ocrBin,
@@ -135,6 +142,11 @@ export class OcrEngine implements ReviewEngine {
         });
         if (!help.output.includes('--background-file')) {
           if (!this.degraded.includes('memory')) this.degraded.push('memory');
+        }
+        // The request cap is specific to the SVN fork of ocr; on a build
+        // without the flag the review would abort on an unknown option.
+        if (!help.output.includes('--llm-max-concurrency')) {
+          this.degraded.push('llm-concurrency');
         }
       }
     } catch {
@@ -336,7 +348,17 @@ export class OcrEngine implements ReviewEngine {
       'json',
       '--output',
       req.reportPath,
+      '--concurrency',
+      String(this.config.concurrency),
     ];
+    // Bound the request burst (see ocrConfig). Must stay ahead of the memory
+    // option below: the inline fallback strips exactly the last two args.
+    // The executor hands probe()'s findings to the request; the instance copy
+    // covers callers that run probe() and review() themselves.
+    const degraded = req.degraded ?? this.degraded;
+    if (this.config.llmMaxConcurrency > 0 && !degraded.includes('llm-concurrency')) {
+      args.push('--llm-max-concurrency', String(this.config.llmMaxConcurrency));
+    }
 
     // Memory context (skipped when unsupported): real ocr 1.13.x exposes
     // requirement context as `--background-file <md>` — prefer the file form
@@ -361,7 +383,7 @@ export class OcrEngine implements ReviewEngine {
       const inlineArgs = args.slice(0, -2);
       inlineArgs.push('--background', req.requirementText!.slice(0, 6000));
       const retry = await this.runOcrWithConfig(inlineArgs, ctx, provider, req.mcpServers ?? null);
-      return retry.exitCode === 0 ? retry : result;
+      return retry.exitCode === 0 ? retry : { ...retry, rateLimited: retry.rateLimited || result.rateLimited };
     } finally {
       if (tmpDir) rmSync(tmpDir, { recursive: true, force: true });
     }
@@ -426,6 +448,21 @@ export class OcrEngine implements ReviewEngine {
         suggestion: c.suggestion,
       })),
     };
+  }
+}
+
+/**
+ * Settings of one ocr engine row. ocr is the default engine of every
+ * existing install and its rows predate the settings, so a damaged row must
+ * not take the engine down: fall back to the defaults and say so.
+ */
+function parseEngineConfig(raw: string, name: string, logs?: LogService): OcrConfig {
+  try {
+    return parseOcrConfig(JSON.parse(raw));
+  } catch (err) {
+    const reason = err instanceof Error ? err.message : String(err);
+    logs?.warn('task', `ocr 引擎「${name}」配置无法解析，已按默认值执行: ${reason}`);
+    return { ...OCR_DEFAULTS };
   }
 }
 

@@ -89,6 +89,8 @@ export interface ReviewRequest {
 export interface EngineRawResult {
   exitCode: number;
   retryable?: boolean;
+  /** The engine observed the model gateway rejecting requests for rate limiting. */
+  rateLimited?: boolean;
   piStats?: PiStats;
   error?: string;
 }

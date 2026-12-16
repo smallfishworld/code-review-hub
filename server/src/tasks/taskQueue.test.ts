@@ -3,8 +3,9 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openDatabase } from '../db/database.js';
-import { TaskQueue, isRetryableFailure, type TaskRecord, type TaskSpawnHandler } from './taskQueue.js';
+import { TaskQueue, isRateLimitedFailure, isRetryableFailure, type TaskRecord, type TaskSpawnHandler } from './taskQueue.js';
 import { setRepoProviderPool } from '../providers/pool.js';
+import { LogService } from '../logs/logService.js';
 import type Database from 'better-sqlite3';
 
 let dir: string;
@@ -382,6 +383,12 @@ describe('TaskQueue lifecycle', () => {
     expect(isRetryableFailure('read SVN revision file "a.h": svn cat -r 1: exit status 1', 1)).toBe(false);
     expect(isRetryableFailure('SVN 服务器访问超时（网络问题，非凭据问题）', 1)).toBe(false);
     expect(isRetryableFailure('工作副本准备失败: svn update timed out', -1)).toBe(false);
+    // ocr reports a rate-limited review as "review incomplete" as well; the 429 wins.
+    expect(isRetryableFailure('Error: review incomplete: 8 of 10 selected item(s) failed', 1)).toBe(false);
+    expect(isRetryableFailure(
+      'LLM completion error: POST "https://gw/v1/chat/completions": 429 Too Many Requests {"code":"rate_limit_exceeded"}\n' +
+      'Error: review incomplete: 8 of 10 selected item(s) failed', 1
+    )).toBe(true);
     // Transient LLM / network failures still get a retry.
     expect(isRetryableFailure('LLM call failed: rate limited', 1)).toBe(true);
     expect(isRetryableFailure('ocr 执行超时被终止（已运行超过 30 分钟）', -1)).toBe(true);
@@ -418,6 +425,92 @@ describe('TaskQueue lifecycle', () => {
     expect(attempts2).toBe(2);
     expect(q2.get(t2.id).status).toBe('succeeded');
     q2.stop();
+  });
+
+  it('recognises rate limiting in a failure reason', () => {
+    // The shapes seen on 2026-12-16: the SDK status line and the gateway's own wording.
+    expect(isRateLimitedFailure(
+      'LLM completion error: POST "https://gw/v1/chat/completions": 429 Too Many Requests {"type":"rate_limit_error"}'
+    )).toBe(true);
+    expect(isRateLimitedFailure('{"message":"【DeepSeek-V4.1-flash-1017】调用频率（qpm）超限","code":"rate_limit_exceeded"}')).toBe(true);
+    expect(isRateLimitedFailure('Error: review incomplete: 8 of 10 selected item(s) failed')).toBe(false);
+    expect(isRateLimitedFailure('read SVN revision file "a.h": svn cat -r 1: exit status 1')).toBe(false);
+    expect(isRateLimitedFailure(null)).toBe(false);
+  });
+
+  it('waits out the quota window before retrying a rate-limited review', async () => {
+    db.prepare(
+      "INSERT INTO setting (key, value) VALUES ('review_auto_retries', '2') ON CONFLICT(key) DO UPDATE SET value = '2'"
+    ).run();
+    const repoId = seedRepo(db);
+    const logs = new LogService(100);
+    const attemptsAt: number[] = [];
+    q = new TaskQueue(db, async () => {
+      attemptsAt.push(Date.now());
+      // Task #32 of 2026-12-16: no 429 is left in the error text, so only the
+      // engine-side flag can tell this apart from an environmental failure.
+      return attemptsAt.length < 3
+        ? { exitCode: 1, error: 'Error: review incomplete: 8 of 10 selected item(s) failed', rateLimited: true }
+        : { exitCode: 0 };
+    }, 1, logs, undefined, 3000, 40);
+    const t = q.enqueue(repoId, 'r-limited', 'manual', 'dev-a');
+    await q.idle();
+    expect(q.get(t.id).status).toBe('succeeded');
+    // Each wait is a multiple of the rate-limit delay, never the plain 3s one.
+    expect(attemptsAt[1] - attemptsAt[0]).toBeGreaterThanOrEqual(40);
+    expect(attemptsAt[2] - attemptsAt[1]).toBeGreaterThanOrEqual(80);
+    expect(attemptsAt[2] - attemptsAt[0]).toBeLessThan(3000);
+    expect(logs.recent({ src: 'task' }).items.filter((line) => line.msg.includes('检测到模型限流（HTTP 429）'))).toHaveLength(2);
+
+    // An engine that only reports text gets the same wait when the text names the 429.
+    const textAttemptsAt: number[] = [];
+    const q2 = new TaskQueue(db, async () => {
+      textAttemptsAt.push(Date.now());
+      return textAttemptsAt.length < 2
+        ? {
+            exitCode: 1,
+            error: 'POST "https://gw/v1/chat/completions": 429 Too Many Requests\nError: review incomplete: 3 of 7 selected item(s) failed',
+          }
+        : { exitCode: 0 };
+    }, 1, undefined, undefined, 3000, 40);
+    const t2 = q2.enqueue(repoId, 'r-limited-text', 'manual', 'dev-a');
+    await q2.idle();
+    expect(q2.get(t2.id).status).toBe('succeeded');
+    expect(textAttemptsAt[1] - textAttemptsAt[0]).toBeGreaterThanOrEqual(40);
+    q2.stop();
+  });
+
+  it('can be cancelled while waiting out a rate limit', async () => {
+    db.prepare(
+      "INSERT INTO setting (key, value) VALUES ('review_auto_retries', '1') ON CONFLICT(key) DO UPDATE SET value = '1'"
+    ).run();
+    const repoId = seedRepo(db);
+    let attempts = 0;
+    q = new TaskQueue(db, async () => {
+      attempts++;
+      return attempts === 1
+        ? { exitCode: 1, error: 'Error: review incomplete: 8 of 10 selected item(s) failed', rateLimited: true }
+        : { exitCode: 0 };
+    }, 1, undefined, undefined, 3000, 60_000);
+    const t = q.enqueue(repoId, 'r-limited-cancel', 'manual', 'dev-a');
+    await vi.waitFor(() => expect(attempts).toBe(1));
+    expect(q.cancel(t.id)).toBe(true);
+    await q.idle();
+    expect(attempts).toBe(1);
+    expect(q.get(t.id)).toMatchObject({ status: 'cancelled', error: 'cancelled by user' });
+  });
+
+  it('names the rate limit when a rate-limited review fails for good', async () => {
+    const repoId = seedRepo(db);
+    const logs = new LogService(100);
+    q = new TaskQueue(db, async () => ({
+      exitCode: 1, error: 'Error: review incomplete: 8 of 10 selected item(s) failed', rateLimited: true,
+    }), 1, logs);
+    const t = q.enqueue(repoId, 'r-limited-final', 'manual', 'dev-a');
+    await q.idle();
+    expect(q.get(t.id).status).toBe('failed');
+    const errors = logs.recent({ level: 'error', src: 'task' }).items.map((line) => line.msg);
+    expect(errors.at(-1)).toContain('模型限流（HTTP 429）');
   });
 
   it('dedupes identical (repo, node, trigger) enqueue', async () => {    q = new TaskQueue(db, fakeExecutor(5));

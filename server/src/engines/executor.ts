@@ -80,7 +80,7 @@ export class EngineExecutor {
     if (probe.degraded.length > 0) {
       this.opts.logs?.info(
         'task',
-        `#${task.id} 引擎 ${row.name} 版本过低，降级跳过: ${probe.degraded.join(', ')}`
+        `#${task.id} 引擎 ${row.name} 部分能力不可用（版本过低或参数不支持），已跳过: ${probe.degraded.join(', ')}`
       );
     }
 

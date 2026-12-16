@@ -246,6 +246,7 @@ Example (Markdown webhook):
 - **Manual Range**: Enter `from`/`to` revisions or commits. Creates one task per node in chronological order (old → new). Already-reviewed nodes are skipped unless `force` is requested.
 - **Auto Monitoring**: Starts from current HEAD on first enable (optionally backtracks N commits), then polls incrementally. Author whitelist and path prefixes use **AND** semantics when both are configured. Unmatched nodes are logged as skipped; cursor position persists across restarts.
 - **Concurrency & Isolation**: Each repository defaults to **2** concurrent review slots (configurable per repo; `1` for serial), bounded globally by `REVIEW_MAX_CONCURRENCY` (default `4`). Each slot has its own isolated working copy, `ocr` HOME, and CodeGraph index.
+- **Rate-limit retries**: A review failed by model-gateway rate limiting (HTTP 429) is treated as retryable. With automatic retries enabled, each retry waits out the gateway's quota window — 60s before the first retry, plus 60s per further retry — and can be cancelled while waiting. Other failures keep the 3s retry delay, and environmental failures (SVN unreachable, …) are still not retried. Parallel tasks share the same model quota, so size `REVIEW_MAX_CONCURRENCY` to the gateway's QPM (see 6.1 "ocr concurrency").
 - **Restart Recovery**: In-flight `running` tasks are marked `failed` (`service restarted`); `queued` tasks resume automatically.
 
 ---
@@ -254,9 +255,10 @@ Example (Markdown webhook):
 
 ### 6.1 Review Engines (Pluggable)
 
-- Auto-registers the default `ocr` engine on startup.
+- Auto-registers the default `ocr` engine on startup. **Review Engines** adds, edits, enables/disables and sets engines as default, and shows their declared capabilities.
 - **3-tier resolution**: Monitor Rule → Repository → Global Default. If a resolved engine is disabled or missing, the task fails explicitly without silent fallback.
 - **Version gating**: Probes `ocr --version` before execution; `< 1.13` skips MCP and memory injection cleanly.
+- **ocr concurrency**: Edit an `ocr` engine to set **Concurrent file groups** (file groups one task reviews at the same time; default 8, `--concurrency`) and **Max concurrent LLM requests** (model requests a single task has in flight; default 4, `0` = unlimited, `--llm-max-concurrency`). With a gateway that enforces a requests-per-minute (QPM) limit, start around 3–5 and size `REVIEW_MAX_CONCURRENCY` accordingly — parallel tasks share the same quota. Only the SVN fork of ocr supports the request cap; other builds skip it and the runtime log notes the degradation.
 
 #### Try Pi Agent on one repository
 

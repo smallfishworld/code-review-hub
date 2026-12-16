@@ -250,7 +250,7 @@ describe('parallel review workspaces', () => {
       trigger: 'manual', status: 'running', createdAt: '',
     }));
     const contexts = tasks.map((task) => ({ task, auth, onSpawn() {} }));
-    const engines = tasks.map(() => new OcrEngine(1, 'ocr', db, credentials, { dataDir: dir }));
+    const engines = tasks.map(() => new OcrEngine(1, 'ocr', '{}', db, credentials, { dataDir: dir }));
     const results = await Promise.all(engines.map((engine, i) => engine.prepare(contexts[i])));
     const expected = (slot: number) => workCopyDir(dir, repoId, sourceVersion, slot);
     expect(results.map((result) => result.workspacePath)).toEqual([expected(0), expected(1)]);
@@ -309,7 +309,7 @@ describe('review cancellation', () => {
       if (cancelled) controller.abort(new Error('cancelled by user'));
       return { exitCode: 1, error: 'provider timed out' };
     });
-    const engine = new OcrEngine(1, 'ocr', db, credentials, { dataDir: dir });
+    const engine = new OcrEngine(1, 'ocr', '{}', db, credentials, { dataDir: dir });
     const task = { id: 91, repoId: 1, node: '1', trigger: 'manual', status: 'running', createdAt: '' } as const;
     const result = engine.review(
       { task, reportPath: join(dir, 'report.json'), requirementText: 'project memory' },
@@ -318,6 +318,54 @@ describe('review cancellation', () => {
     if (cancelled) await expect(result).rejects.toThrow('cancelled by user');
     else await expect(result).resolves.toMatchObject({ exitCode: 1, error: 'provider timed out' });
     expect(run).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('ocr concurrency flags', () => {
+  /** Args of the single ocr invocation a review with these settings performs. */
+  const reviewArgs = async (config: string, req: Partial<ReviewRequest> = {}, logs?: LogService) => {
+    const run = vi.spyOn(OcrRunner.prototype, 'runOcr').mockResolvedValue({ exitCode: 0 });
+    const engine = new OcrEngine(1, 'ocr', config, db, credentials, { dataDir: dir, logs });
+    const task = { id: 92, repoId: 1, node: '1', trigger: 'manual', status: 'running', createdAt: '' } as const;
+    await engine.review(
+      { task, reportPath: join(dir, 'report.json'), ...req },
+      { task, auth: { type: 'svn', url: 'file:///unused' }, onSpawn() {} }
+    );
+    return run.mock.calls[0][0];
+  };
+  const flagValue = (args: string[], flag: string) => args[args.indexOf(flag) + 1];
+
+  it('passes the configured group and request caps to ocr', async () => {
+    const args = await reviewArgs('{"concurrency":3,"llmMaxConcurrency":2}');
+    expect(flagValue(args, '--concurrency')).toBe('3');
+    expect(flagValue(args, '--llm-max-concurrency')).toBe('2');
+  });
+
+  it('caps requests with the default for an engine row that has no settings yet', async () => {
+    const args = await reviewArgs('{}');
+    expect(flagValue(args, '--concurrency')).toBe('8');
+    expect(flagValue(args, '--llm-max-concurrency')).toBe('4');
+  });
+
+  it('omits the request cap when it is unlimited or the installed ocr lacks the flag', async () => {
+    expect((await reviewArgs('{"llmMaxConcurrency":0}')).includes('--llm-max-concurrency')).toBe(false);
+    const args = await reviewArgs('{}', { degraded: ['llm-concurrency'] });
+    expect(args.includes('--llm-max-concurrency')).toBe(false);
+    expect(flagValue(args, '--concurrency')).toBe('8');
+  });
+
+  it('keeps the memory option last, where the inline fallback strips only that one', async () => {
+    const args = await reviewArgs('{}', { requirementText: 'project memory' });
+    expect(args.at(-2)).toBe('--background-file');
+    expect(args.indexOf('--llm-max-concurrency')).toBeLessThan(args.indexOf('--background-file'));
+    expect(args.indexOf('--concurrency')).toBeLessThan(args.indexOf('--background-file'));
+  });
+
+  it('runs with the defaults and says so when the stored settings are damaged', async () => {
+    const logs = new LogService(100, join(dir, 'runtime-logs'));
+    const args = await reviewArgs('{"concurrency":"many"}', {}, logs);
+    expect(flagValue(args, '--llm-max-concurrency')).toBe('4');
+    expect(logs.recent({ level: 'warn' }).items.some((line) => line.msg.includes('配置无法解析'))).toBe(true);
   });
 });
 

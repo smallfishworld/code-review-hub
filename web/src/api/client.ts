@@ -438,7 +438,8 @@ export interface Engine {
   enabled: boolean;
   isDefault: boolean;
   capabilities: EngineCapabilitiesDto | null;
-  config?: PiConfig;
+  /** Kind-specific: PiConfig for `pi`, OcrConfig for `ocr`. */
+  config?: PiConfig | OcrConfig;
   createdAt: string;
   updatedAt: string;
 }
@@ -455,6 +456,14 @@ export interface PiConfig {
   unreviewable: 'fail' | 'skip';
   largeHunks: 'fail' | 'split';
   maxTokensField: 'default' | 'max_tokens';
+}
+
+/** Concurrency caps the hub passes to the `ocr` CLI as review flags. */
+export interface OcrConfig {
+  /** `--concurrency`: concurrent file-group subtasks (default 8). */
+  concurrency: number;
+  /** `--llm-max-concurrency`: in-flight model requests per review; 0 = unlimited (default 4). */
+  llmMaxConcurrency: number;
 }
 
 export interface McpServer {

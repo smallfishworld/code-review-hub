@@ -7,7 +7,7 @@ import { openDatabase } from '../db/database.js';
 import { SecretStore } from '../crypto/secrets.js';
 import { CredentialService } from '../crypto/credentialService.js';
 import { TaskQueue } from './taskQueue.js';
-import { OcrRunner, buildAgentEnv, workCopyDir } from './ocrRunner.js';
+import { OcrRunner, buildAgentEnv, workCopyDir, type OcrRunResult } from './ocrRunner.js';
 import { LogService } from '../logs/logService.js';
 import type Database from 'better-sqlite3';
 
@@ -80,6 +80,23 @@ exit 0
     chmodSync(path, 0o755);
   }
   return binDir;
+}
+
+/** A fake ocr that runs an arbitrary node script (same shim layout as makeFakeOcr). */
+function runScriptedOcr(body: string): Promise<OcrRunResult> {
+  const binDir = join(dir, 'bin');
+  mkdirSync(binDir, { recursive: true });
+  const script = join(binDir, 'ocr-scripted.cjs');
+  writeFileSync(script, body);
+  const ocrCmd = join(binDir, process.platform === 'win32' ? 'ocr.cmd' : 'ocr');
+  if (process.platform === 'win32') {
+    writeFileSync(ocrCmd, `@echo off\r\nnode "${script}" %*\r\n`);
+  } else {
+    writeFileSync(ocrCmd, `#!/bin/sh\nexec node "${script}" "$@"\n`);
+    chmodSync(ocrCmd, 0o755);
+  }
+  const runner = new OcrRunner(db, credentials, { dataDir, ocrBin: ocrCmd });
+  return runner.runOcr(['review'], 7, () => {});
 }
 
 function seedGitRepo(db: Database.Database): number {
@@ -288,5 +305,42 @@ process.exit(1);`
     // the silent prep phase (clone bootstrap) is announced before ocr starts
     expect(taskLines.some((m) => m.includes(`#${t.id} 同步 Git 仓库`))).toBe(true);
     expect(taskLines.some((m) => m.includes(`#${t.id} 工作副本就绪，启动 ocr 评审…`))).toBe(true);
+  });
+});
+
+describe('rate-limit detection on the ocr output stream', () => {
+  it('flags a 429 even when later output pushes it out of the error tail', async () => {
+    // The production shape: the 429 line comes first, then the report dump.
+    const result = await runScriptedOcr(`
+console.error('[ocr] Subtask error for group "a.c": LLM completion error: POST "https://gw/v1/chat/completions": 429 Too Many Requests {"code":"rate_limit_exceeded"}');
+for (let i = 0; i < 60; i++) console.error('[ocr] filler that pushes the rate-limit line out of the error tail ' + i + ' ' + 'x'.repeat(60));
+console.error('Error: review incomplete: 8 of 10 selected item(s) failed');
+process.exit(1);`);
+    expect(result.exitCode).toBe(1);
+    expect(result.error).toContain('review incomplete: 8 of 10');
+    expect(result.error).not.toContain('429'); // the queue could not have told from the text alone
+    expect(result.rateLimited).toBe(true);
+  });
+
+  it('still flags a line that arrives split across chunks and without a trailing newline', async () => {
+    const result = await runScriptedOcr(`
+const line = '[ocr] Review filter failed for group "b.c": POST "https://gw/v1/chat/completions": 429 Too Many Requests {}';
+const cut = line.indexOf('429') + 1; // split inside the status code
+process.stderr.write(line.slice(0, cut));
+setTimeout(() => {
+  process.stderr.write(line.slice(cut));
+  process.exit(1);
+}, 30);`);
+    expect(result.exitCode).toBe(1);
+    expect(result.rateLimited).toBe(true);
+  });
+
+  it('does not count rate-limited retries that ocr recovered from', async () => {
+    const result = await runScriptedOcr(`
+console.error('[ocr] usage on failure: 1 file(s), 3429 input + 10 output tokens, 3 tool calls, 0 failed');
+console.error('[ocr] LLM retries: request 3 attempt 1 rate limited, attempt 2 ok');
+console.error('Error: review incomplete: 1 of 2 selected item(s) failed');
+process.exit(1);`);
+    expect(result.rateLimited).toBe(false);
   });
 });

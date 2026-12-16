@@ -1,5 +1,5 @@
 import { Fragment, useState } from 'react';
-import { api, type Engine, type PiConfig, type Provider } from '../api/client';
+import { api, type Engine, type OcrConfig, type PiConfig, type Provider } from '../api/client';
 import { errorText, useApi, usePageTitle } from '../api/hooks';
 import { useConfirm } from '../components/ConfirmDialog';
 import { useFlash } from '../components/Toast';
@@ -19,6 +19,7 @@ const DEFAULT_PI: PiConfig = {
   largeHunks: 'fail',
   maxTokensField: 'default',
 };
+const DEFAULT_OCR: OcrConfig = { concurrency: 8, llmMaxConcurrency: 4 };
 
 export function EnginesPage() {
   const { t } = useI18n();
@@ -32,6 +33,7 @@ export function EnginesPage() {
   const [busy, setBusy] = useState(false);
   const [editing, setEditing] = useState<number | null>(null);
   const [config, setConfig] = useState<PiConfig>(DEFAULT_PI);
+  const [ocrConfig, setOcrConfig] = useState<OcrConfig>(DEFAULT_OCR);
   const [testState, setTestState] = useState<Record<number, string>>({});
   const [testProviderId, setTestProviderId] = useState('');
   const [testingId, setTestingId] = useState<number | null>(null);
@@ -41,6 +43,7 @@ export function EnginesPage() {
     setName('');
     setKind('ocr');
     setConfig(DEFAULT_PI);
+    setOcrConfig(DEFAULT_OCR);
   };
 
   const kindLabel = (value: string) =>
@@ -54,7 +57,9 @@ export function EnginesPage() {
     e.preventDefault();
     setBusy(true);
     try {
-      const payload = { name: name.trim(), kind, ...(kind === 'pi' ? { config } : {}) };
+      // Each kind carries only its own settings shape.
+      const settings = kind === 'pi' ? config : kind === 'ocr' ? ocrConfig : undefined;
+      const payload = { name: name.trim(), kind, ...(settings ? { config: settings } : {}) };
       if (editing === null) await api.post('/api/engines', payload);
       else await api.put(`/api/engines/${editing}`, payload);
       flash.ok(t(editing === null ? 'engines.toast.created' : 'engines.toast.updated'));
@@ -71,7 +76,8 @@ export function EnginesPage() {
     setEditing(eng.id);
     setName(eng.name);
     setKind(eng.kind);
-    setConfig({ ...DEFAULT_PI, ...eng.config });
+    setConfig({ ...DEFAULT_PI, ...(eng.kind === 'pi' ? eng.config : {}) });
+    setOcrConfig({ ...DEFAULT_OCR, ...(eng.kind === 'ocr' ? eng.config : {}) });
   };
 
   const test = async (eng: Engine) => {
@@ -305,6 +311,33 @@ export function EnginesPage() {
                 </label>
               </>
             )}
+            {kind === 'ocr' && (
+              <>
+                <div className="two-col">
+                  <label>
+                    {t('engines.ocr.concurrency')}
+                    <input
+                      type="number"
+                      min={1}
+                      max={64}
+                      value={ocrConfig.concurrency}
+                      onChange={(e) => setOcrConfig({ ...ocrConfig, concurrency: Number(e.target.value) })}
+                    />
+                  </label>
+                  <label>
+                    {t('engines.ocr.llmMaxConcurrency')}
+                    <input
+                      type="number"
+                      min={0}
+                      max={64}
+                      value={ocrConfig.llmMaxConcurrency}
+                      onChange={(e) => setOcrConfig({ ...ocrConfig, llmMaxConcurrency: Number(e.target.value) })}
+                    />
+                  </label>
+                </div>
+                <p className="muted small">{t('engines.ocr.hint')}</p>
+              </>
+            )}
             <div className="actions">
               <button className="primary" type="submit" disabled={busy}>
                 {busy
@@ -411,22 +444,22 @@ export function EnginesPage() {
                                 </span>
                               </button>
                             )}
+                            {(eng.kind === 'ocr' || eng.kind === 'pi') && (
+                              <button type="button" className="link" onClick={() => edit(eng)}>
+                                {t('common.edit')}
+                              </button>
+                            )}
                             {eng.kind === 'pi' && (
-                              <>
-                                <button type="button" className="link" onClick={() => edit(eng)}>
-                                  {t('common.edit')}
-                                </button>
-                                <button
-                                  type="button"
-                                  className="link"
-                                  onClick={() => void test(eng)}
-                                  disabled={!eng.enabled || testingId !== null}
-                                >
-                                  {testingId === eng.id
-                                    ? t('engines.test.pending')
-                                    : t('engines.test.button')}
-                                </button>
-                              </>
+                              <button
+                                type="button"
+                                className="link"
+                                onClick={() => void test(eng)}
+                                disabled={!eng.enabled || testingId !== null}
+                              >
+                                {testingId === eng.id
+                                  ? t('engines.test.pending')
+                                  : t('engines.test.button')}
+                              </button>
                             )}
                             <button
                               type="button"
