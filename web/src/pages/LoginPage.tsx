@@ -4,6 +4,7 @@ import { useAuth } from '../auth/AuthContext';
 import { errorText, usePageTitle } from '../api/hooks';
 import { PasswordInput } from '../components/PasswordInput';
 import { LanguageSwitcher, useI18n } from '../i18n';
+import { InstallApp } from '../components/InstallApp';
 import { ThemeToggle } from '../theme';
 
 function safeReturnPath(state: unknown): string {
@@ -58,6 +59,7 @@ export function LoginPage() {
   return (
     <div className="login-wrap">
       <div className="login-toolbar">
+        <InstallApp />
         <ThemeToggle compact />
         <LanguageSwitcher />
       </div>

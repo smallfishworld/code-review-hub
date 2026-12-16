@@ -210,7 +210,9 @@ export DATA_DIR
 : "\${HOST:=0.0.0.0}"
 : "\${PORT:=3000}"
 # Report links inside notifications; change to the address users actually open.
-: "\${PUBLIC_BASE_URL:=http://$(hostname -s 2>/dev/null || echo localhost):$PORT}"
+if [ -z "$HTTPS_CERT_FILE" ]; then
+  : "\${PUBLIC_BASE_URL:=http://$(hostname -s 2>/dev/null || echo localhost):$PORT}"
+fi
 export HOST PORT PUBLIC_BASE_URL
 
 exec "$PWD/bin/node" "$PWD/server/dist/index.js" --open-browser
@@ -296,6 +298,7 @@ sudo systemctl enable --now code-review-hub
 | \`PORT\` | \`3000\` | Listen port |
 | \`HOST\` | \`0.0.0.0\` | Bind address |
 | \`DATA_DIR\` | \`<install-dir>/data\` | Data directory |
+| \`HTTPS_CERT_FILE\` + \`HTTPS_KEY_FILE\` | unset | Trusted PEM chain and private key for LAN HTTPS. Set HOST and PUBLIC_BASE_URL to match the certificate. |
 | \`PUBLIC_BASE_URL\` | \`http://<hostname>:<PORT>\` | Report URL prefix in notifications |
 | \`AUTH_REQUIRED\` | \`true\` | Set \`false\` to disable admin password auth (trusted networks only) |
 

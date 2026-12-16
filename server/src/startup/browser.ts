@@ -1,10 +1,10 @@
 import { spawn } from 'node:child_process';
 import { isIP } from 'node:net';
 
-export function browserUrl(host: string, port: number): string {
+export function browserUrl(host: string, port: number, protocol: 'http' | 'https' = 'http'): string {
   const address = host === '0.0.0.0' || host === '::' ? 'localhost' : host;
   const authority = isIP(address) === 6 ? `[${address}]` : address;
-  return new URL(`http://${authority}:${port}/`).href;
+  return new URL(`${protocol}://${authority}:${port}/`).href;
 }
 
 export function shouldOpenBrowser(

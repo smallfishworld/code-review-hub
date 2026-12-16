@@ -225,11 +225,12 @@ REM Bind to all interfaces so other intranet hosts can reach the console.
 IF "%HOST%"=="" SET "HOST=0.0.0.0"
 IF "%PORT%"=="" SET "PORT=3000"
 REM Report links inside notifications; change to the address users actually open.
-IF "%PUBLIC_BASE_URL%"=="" SET "PUBLIC_BASE_URL=http://%COMPUTERNAME%:%PORT%"
+IF NOT DEFINED HTTPS_CERT_FILE IF NOT DEFINED PUBLIC_BASE_URL SET "PUBLIC_BASE_URL=http://%COMPUTERNAME%:%PORT%"
 
 ECHO.
 ECHO   Code Review Platform
-ECHO   Console:  http://localhost:%PORT%/
+IF DEFINED HTTPS_CERT_FILE ECHO   Console:  HTTPS on port %PORT% - use the address on your certificate
+IF NOT DEFINED HTTPS_CERT_FILE ECHO   Console:  http://localhost:%PORT%/
 ECHO   Data:     %DATA_DIR%
 ECHO.
 ECHO   Close this window to stop the service.
@@ -253,7 +254,7 @@ SET "PATH=%~dp0vendor\\ocr;%~dp0vendor\\svn\\bin;%PATH%"
 IF "%DATA_DIR%"=="" SET "DATA_DIR=%~dp0data"
 IF "%HOST%"=="" SET "HOST=0.0.0.0"
 IF "%PORT%"=="" SET "PORT=3000"
-IF "%PUBLIC_BASE_URL%"=="" SET "PUBLIC_BASE_URL=http://%COMPUTERNAME%:%PORT%"
+IF NOT DEFINED HTTPS_CERT_FILE IF NOT DEFINED PUBLIC_BASE_URL SET "PUBLIC_BASE_URL=http://%COMPUTERNAME%:%PORT%"
 IF "%OPEN_BROWSER%"=="" SET "OPEN_BROWSER=false"
 start "" /B "%~dp0node.exe" "%~dp0server\\dist\\index.js"
 ENDLOCAL
@@ -302,6 +303,7 @@ const readme = `# 代码评审平台（Windows 免安装包 v${pkgVersion}）
 | \`PORT\` | \`3000\` | 监听端口 |
 | \`HOST\` | \`0.0.0.0\` | 监听地址 |
 | \`DATA_DIR\` | \`<安装目录>\\data\` | 数据目录 |
+| \`HTTPS_CERT_FILE\` + \`HTTPS_KEY_FILE\` | 未设置 | 内网 HTTPS 证书链和私钥的 PEM 文件路径。HOST 和 PUBLIC_BASE_URL 应与受信任的证书匹配。 |
 | \`PUBLIC_BASE_URL\` | \`http://<计算机名>:<PORT>\` | 通知里的报告链接前缀，建议改成实际访问地址 |
 | \`AUTH_REQUIRED\` | \`true\` | 设为 \`false\` 可关闭口令校验（不推荐） |
 

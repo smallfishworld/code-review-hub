@@ -42,7 +42,7 @@
 
 ### 安装 `ocr`
 
-Hub v0.2.7 的便携包已内置 [OCR v1.14.5-svn.3](https://github.com/smallfishworld/open-code-review-svn/releases/tag/v1.14.5-svn.3)。以下 npm 命令适用于从源码安装 Hub 的场景。
+Hub v0.2.6 的便携包已内置 [OCR v1.14.5-svn.3](https://github.com/smallfishworld/open-code-review-svn/releases/tag/v1.14.5-svn.3)。以下 npm 命令适用于从源码安装 Hub 的场景。
 
 ```bash
 npm install -g @smallfishworld/open-code-review-svn@1.14.5-svn.1
@@ -173,10 +173,26 @@ npm run package:linux -- --arch x64        # Linux x64 / arm64 → dist-linux/co
 | --- | --- | --- |
 | `PORT` | `3000` | 监听端口 |
 | `HOST` | `0.0.0.0` | 监听地址（内网部署可改为具体网卡地址） |
+| `HTTPS_CERT_FILE`、`HTTPS_KEY_FILE` | 未设置 | HTTPS 证书链和私钥的 PEM 文件路径，必须成对设置。未设置时沿用 HTTP。 |
 | `REVIEW_MAX_CONCURRENCY` | `4` | 服务实例同时运行的评审任务总上限 |
 | `DATA_DIR` | `<当前目录>/data` | 数据目录：SQLite、加密密钥、报告、工作副本/克隆、`ocr-home` |
 | `AUTH_REQUIRED` | `true` | 设为 `false` 可关闭管理员口令鉴权（仅限受信环境） |
 | `PUBLIC_BASE_URL` | `http://localhost:<PORT>` | 通知中"报告链接"使用的外部地址，部署后请改成实际访问地址；可被「系统设置 → 公网访问地址」覆盖（界面配置优先，立即生效） |
+
+#### 在 Chrome 安装为应用
+
+- 本机访问 `http://localhost:3000/` 或 `http://127.0.0.1:3000/`。登录页右上角或侧栏底部的「安装应用」会打开浏览器原生提示；浏览器暂未提供安装入口时显示「安装说明」。
+- **内网 IP 的普通 HTTP 不是安全来源**，升级本身不会让 Chrome 弹出安装提示。远程使用受信任的 HTTPS 反向代理（站点根路径 `/`）或直接给 Hub 配置 HTTPS。证书须由客户端信任的 CA 签发，使用 IP 时须包含该 IP 的 SAN。仅修改 `PUBLIC_BASE_URL` 不会启用 HTTPS。
+- 桌面 Chrome 如提供「⋮ → 投放、保存和分享 → 将网页安装为应用」，也可从菜单安装。「创建快捷方式」仅保存入口。已安装的应用可能不会重复提示。
+
+以下示例为 Linux/macOS 便携包启用 HTTPS。替换成服务器实际地址和 PEM 路径，私钥放在 Web 目录外且仅服务账号可读。Windows PowerShell 用 `$env:变量名="值"` 设置相同变量后运行 `.\start.cmd`。
+
+```sh
+HOST=192.168.1.10 PUBLIC_BASE_URL=https://192.168.1.10:3000 \
+HTTPS_CERT_FILE=/etc/hub/fullchain.pem HTTPS_KEY_FILE=/etc/hub/private-key.pem ./start.sh
+```
+
+重启后访问 `https://192.168.1.10:3000/`，确认没有证书警告。该端口改为只提供 HTTPS，需重新登录；若已设置「系统设置 → 公网访问地址」，也请同步更新。
 
 数据目录结构：
 

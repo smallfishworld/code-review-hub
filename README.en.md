@@ -42,7 +42,7 @@ Pick a repository you use and verify the full end-to-end flow: **Push code → A
 
 ### Install `ocr`
 
-Hub v0.2.7 portable packages bundle [OCR v1.14.5-svn.3](https://github.com/smallfishworld/open-code-review-svn/releases/tag/v1.14.5-svn.3). The npm commands below are for installing Hub from source.
+Hub v0.2.6 portable packages bundle [OCR v1.14.5-svn.3](https://github.com/smallfishworld/open-code-review-svn/releases/tag/v1.14.5-svn.3). The npm commands below are for installing Hub from source.
 
 ```bash
 npm install -g @smallfishworld/open-code-review-svn@1.14.5-svn.1
@@ -161,10 +161,26 @@ npm run package:linux -- --arch x64              # Linux x64 / arm64 (.tar.gz)
 | --- | --- | --- |
 | `PORT` | `3000` | Listen port |
 | `HOST` | `0.0.0.0` | Bind address |
+| `HTTPS_CERT_FILE`, `HTTPS_KEY_FILE` | unset | PEM chain and private key paths. Supply both to enable HTTPS; omit both to retain HTTP. |
 | `REVIEW_MAX_CONCURRENCY` | `4` | Global max concurrent review tasks across all repos |
 | `DATA_DIR` | `<cwd>/data` | Data directory: SQLite DB, encryption keys, reports, workcopies, `ocr-home` |
 | `AUTH_REQUIRED` | `true` | Set to `false` to disable admin password auth (trusted environments only) |
 | `PUBLIC_BASE_URL` | `http://localhost:<PORT>` | External base URL used for report links in notifications; can be overridden by **Settings → Public Base URL** (console setting wins, applies immediately) |
+
+#### Install in Chrome
+
+- On the Hub computer, use `http://localhost:3000/` or `http://127.0.0.1:3000/`. Select **Install app** on the sign-in toolbar or at the bottom of the sidebar. If the browser does not offer a native prompt, the control shows **Install help** instead.
+- **Plain HTTP on a LAN IP is not a secure context.** Upgrading alone cannot enable in-page installation. Use a trusted HTTPS reverse proxy at the site root (`/`) or configure Hub directly. Clients must trust the issuing CA and the certificate must include an IP SAN when accessing Hub by IP. Setting only `PUBLIC_BASE_URL` does not enable TLS.
+- Desktop Chrome may also offer **⋮ → Cast, save, and share → Install page as app**. Creating a shortcut alone saves a link. Already installed apps may not prompt again.
+
+For a Linux/macOS portable package, replace the IP and PEM file paths below. Keep the private key outside the web directory and readable only by the service account. In Windows PowerShell set the same variables with `$env:NAME="value"`, then run `.\start.cmd`.
+
+```sh
+HOST=192.168.1.10 PUBLIC_BASE_URL=https://192.168.1.10:3000 \
+HTTPS_CERT_FILE=/etc/hub/fullchain.pem HTTPS_KEY_FILE=/etc/hub/private-key.pem ./start.sh
+```
+
+Restart, open `https://192.168.1.10:3000/` without certificate warnings and sign in again. This port now serves HTTPS only. Update **Settings → Public Base URL** if it was set previously.
 
 Data directory layout:
 
