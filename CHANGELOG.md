@@ -5,6 +5,16 @@ When preparing a new release, add a `## [X.Y.Z] - YYYY-MM-DD` section with `### 
 
 ---
 
+## [0.2.7] - 2026-12-16
+
+### English
+
+- Bundle OpenCodeReview SVN v1.14.5-svn.3 in all five portable packages. The build downloads the native binaries from its GitHub Release and verifies their pinned SHA-256 hashes; it does not depend on npm publishing.
+
+### 简体中文
+
+- 五个便携包升级内置 OpenCodeReview SVN 至 v1.14.5-svn.3。构建从 GitHub Release 下载各平台二进制并校验固定 SHA-256，不依赖 npm 发包。
+
 ## [0.2.6] - 2026-12-16
 
 ### English
