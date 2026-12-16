@@ -34,6 +34,11 @@ export const en: Record<MessageKey, string> = {
   'common.language': 'Language',
   'common.switchLanguage': 'Switch interface language',
 
+  'install.action': 'Install app',
+  'install.help': 'Install help',
+  'install.insecure': 'Chrome cannot start installation from this insecure page. Use a trusted HTTPS address remotely, or localhost if Hub runs on this computer.',
+  'install.menu': 'In desktop Chrome, use ⋮ → Cast, save, and share → Install page as app if available. Create shortcut only saves a link to the page.',
+
   // Layout & Nav
   'nav.skipToContent': 'Skip to main content',
   'nav.mainAria': 'Main navigation',

@@ -32,6 +32,11 @@ export const zhCN = {
   'common.language': '语言',
   'common.switchLanguage': '切换界面语言',
 
+  'install.action': '安装应用',
+  'install.help': '安装说明',
+  'install.insecure': '当前地址不是安全来源，Chrome 无法从页面发起安装。远程访问请使用受信任的 HTTPS 地址；如果浏览器和 Hub 在同一台电脑上，也可用 localhost 访问。',
+  'install.menu': '桌面 Chrome 如有「⋮ → 投放、保存和分享 → 将网页安装为应用」，可从菜单安装。「创建快捷方式」只保存网页入口。',
+
   // Layout & Nav
   'nav.skipToContent': '跳到主要内容',
   'nav.mainAria': '主导航',

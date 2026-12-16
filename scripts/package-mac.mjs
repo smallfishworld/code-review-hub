@@ -229,7 +229,9 @@ export DATA_DIR
 : "\${HOST:=0.0.0.0}"
 : "\${PORT:=3000}"
 # Report links inside notifications; change to the address users actually open.
-: "\${PUBLIC_BASE_URL:=http://$(hostname -s):$PORT}"
+if [ -z "$HTTPS_CERT_FILE" ]; then
+  : "\${PUBLIC_BASE_URL:=http://$(hostname -s):$PORT}"
+fi
 export HOST PORT PUBLIC_BASE_URL
 
 exec "$PWD/bin/node" "$PWD/server/dist/index.js" --open-browser
@@ -245,7 +247,11 @@ const startCommand = `#!/bin/sh
 DIR="$(cd "$(dirname "$0")" && pwd)"
 echo
 echo "  Code Review Platform"
-echo "  Console:  http://localhost:\${PORT:-3000}/"
+if [ -n "$HTTPS_CERT_FILE" ]; then
+  echo "  Console:  HTTPS on port \${PORT:-3000} (use the address on your certificate)"
+else
+  echo "  Console:  http://localhost:\${PORT:-3000}/"
+fi
 echo "  Data:     \${DATA_DIR:-$DIR/data}"
 echo
 echo "  Close this Terminal window to stop the service."
@@ -348,6 +354,7 @@ launchd 常驻：
 | \`PORT\` | \`3000\` | 监听端口 |
 | \`HOST\` | \`0.0.0.0\` | 监听地址 |
 | \`DATA_DIR\` | \`<安装目录>/data\` | 数据目录 |
+| \`HTTPS_CERT_FILE\` + \`HTTPS_KEY_FILE\` | 未设置 | 内网 HTTPS 证书链和私钥的 PEM 文件路径。HOST 和 PUBLIC_BASE_URL 应与受信任的证书匹配。 |
 | \`PUBLIC_BASE_URL\` | \`http://<主机名>:<PORT>\` | 通知里的报告链接前缀 |
 | \`AUTH_REQUIRED\` | \`true\` | 设为 \`false\` 可关闭口令校验（不推荐） |
 

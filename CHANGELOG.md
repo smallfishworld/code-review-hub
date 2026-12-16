@@ -5,25 +5,19 @@ When preparing a new release, add a `## [X.Y.Z] - YYYY-MM-DD` section with `### 
 
 ---
 
-## [0.2.7] - 2026-12-16
-
-### English
-
-- Bundle OpenCodeReview SVN v1.14.5-svn.3 in all five portable packages. The build downloads the native binaries from its GitHub Release and verifies their pinned SHA-256 hashes; it does not depend on npm publishing.
-
-### 简体中文
-
-- 五个便携包升级内置 OpenCodeReview SVN 至 v1.14.5-svn.3。构建从 GitHub Release 下载各平台二进制并校验固定 SHA-256，不依赖 npm 发包。
-
 ## [0.2.6] - 2026-12-16
 
 ### English
 
+- Replacement build: use the new SHA256SUMS.txt to distinguish it from the previous v0.2.6. Chrome installation now has a native action or contextual help on the sign-in page and in the sidebar. Plain LAN HTTP still cannot trigger a browser install prompt. Use localhost on the Hub computer, a trusted HTTPS proxy, or set both `HTTPS_CERT_FILE` and `HTTPS_KEY_FILE` with a certificate valid for the address.
+- Bundle OpenCodeReview SVN v1.14.5-svn.3 in all five portable packages. The build downloads the native binaries from its GitHub Release and verifies their pinned SHA-256 hashes; it does not depend on npm publishing.
 - Added per-engine concurrency settings for the `ocr` engine in **Review Engines**: **Concurrent file groups** (`--concurrency`, default 8) and **Max concurrent LLM requests** (`--llm-max-concurrency`, default 4, `0` = unlimited). `ocr` engines, which previously could not be edited in the console, now expose both fields; the request cap is skipped automatically on ocr builds without the flag. This bounds the request burst of a single review, which overran the per-minute quota (QPM) of rate-limited model gateways.
 - With automatic retries enabled, OCR and Pi retry temporary model rate limits with cancellable exponential backoff (60 seconds initially, up to 10% added jitter, 5 minutes maximum per retry). Pi honors Retry-After on HTTP 429 and skips automatic retries for delays over 15 minutes. Explicit quota exhaustion and repository failures are not retried. File names, usage counts and recovered OCR warnings no longer trigger rate-limit retries.
 
 ### 简体中文
 
+- 本次为替换构建，请按新版 SHA256SUMS.txt 与旧 v0.2.6 区分。登录页和侧栏新增 Chrome 原生安装入口及环境说明。内网 IP 的普通 HTTP 仍不能从页面唤起安装；本机可用 localhost，远程请使用受信任的 HTTPS 代理，或同时设置 `HTTPS_CERT_FILE` 和 `HTTPS_KEY_FILE`，证书须与访问地址匹配。
+- 五个便携包升级内置 OpenCodeReview SVN 至 v1.14.5-svn.3。构建从 GitHub Release 下载各平台二进制并校验固定 SHA-256，不依赖 npm 发包。
 - 「评审引擎」页新增 ocr 引擎的并发设置：「分组并发数」（对应 `--concurrency`，默认 8）和「LLM 请求并发上限」（对应 `--llm-max-concurrency`，默认 4，`0` 表示不限制）。ocr 引擎此前无法在控制台编辑，现在可修改这两项；当前 ocr 不支持请求上限参数时自动跳过。该设置约束单个评审任务的请求突发，避免超出有每分钟调用次数（QPM）限制的模型网关额度。
 - 开启自动重试后，OCR 和 Pi 遇到模型临时限流时统一指数退避，等待期间可取消。初始 60 秒，另加最多 10% 的随机延迟，每次等待最多 5 分钟。Pi 优先遵守 HTTP 429 返回的 Retry-After，超过 15 分钟不自动重试。明确的额度耗尽和仓库环境错误不重试；文件名、用量数字和已恢复的 OCR 告警不再触发限流重试。
 

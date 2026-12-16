@@ -32,6 +32,7 @@ import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join, resolve } from 'node:path';
 import fastifyStatic from '@fastify/static';
+import { readHttpsOptions } from './startup/https.js';
 import { browserUrl, shouldOpenBrowser, openBrowser } from './startup/browser.js';
 
 const port = Number(process.env.PORT ?? 3000);
@@ -46,7 +47,11 @@ const logs = new LogService(5000, dataDir);
 
 const logLevel = process.env.LOG_LEVEL ?? 'info';
 
+const webDist = findWebDist();
+const https = readHttpsOptions(process.env, webDist);
+const protocol = https ? 'https' : 'http';
 const app = Fastify({
+  ...(https ? { https } : {}),
   trustProxy: process.env.TRUST_PROXY === 'true',
   disableRequestLogging: logLevel !== 'debug',
   logger: {
@@ -110,7 +115,9 @@ async function main() {
   const monitor = new MonitorService(db, credentials, queue, { dataDir, logs });
   const workspaceInit = new WorkspaceInitService(db, credentials, dataDir, logs);
   // Runtime-editable settings; the fallback matches the pre-setting behavior.
-  const settings = new SettingsService(db, { fallbackBaseUrl: `http://localhost:${port}` });
+  const settings = new SettingsService(db, {
+    fallbackBaseUrl: https ? browserUrl(host, port, protocol) : `http://localhost:${port}`,
+  });
 
   // --- HTTP routes ---------------------------------------------------------
   // Auth guard first: it hooks onRequest for /api/*.
@@ -129,7 +136,7 @@ async function main() {
 
   if (authRequired && authRoutes.initialAdmin) {
     const { username, filePath } = authRoutes.initialAdmin;
-    const loginUrl = `${(process.env.PUBLIC_BASE_URL ?? browserUrl(host, port)).replace(/\/+$/, '')}/login`;
+    const loginUrl = `${(process.env.PUBLIC_BASE_URL || browserUrl(host, port, protocol)).replace(/\/+$/, '')}/login`;
     logs.info('server', `首次启动已自动创建超级管理员账号：用户名 ${username}，首次登录须修改密码。`);
     console.log('\n------------------------------------------------------------');
     console.log('  首次启动已自动创建超级管理员账号，请登录并尽快修改密码：');
@@ -205,7 +212,6 @@ async function main() {
   };
 
   // --- static SPA (production build) ---------------------------------------
-  const webDist = findWebDist();
   if (webDist) {
     await app.register(fastifyStatic, { root: webDist, prefix: '/' });
     // SPA fallback: any non-API GET returns index.html so client routes work
@@ -231,11 +237,11 @@ async function main() {
   });
 
   await app.listen({ port, host });
-  app.log.info(`code review platform listening on http://${host}:${port} (data: ${dataDir})`);
+  app.log.info(`code review platform listening on ${protocol}://${host}:${port} (data: ${dataDir})`);
   if (webDist && shouldOpenBrowser(process.env, process.platform, Boolean(process.stdout.isTTY), process.argv.includes('--open-browser'))) {
     const address = app.server.address();
     const actualPort = typeof address === 'object' && address ? address.port : port;
-    openBrowser(browserUrl(host, actualPort), (message) => logs.warn('server', `Browser launch failed: ${message}`));
+    openBrowser(browserUrl(host, actualPort, protocol), (message) => logs.warn('server', `Browser launch failed: ${message}`));
   }
 }
 

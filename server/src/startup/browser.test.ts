@@ -7,6 +7,9 @@ describe('browser startup', () => {
     expect(browserUrl('::', 3000)).toBe('http://localhost:3000/');
     expect(browserUrl('127.0.0.1', 8080)).toBe('http://127.0.0.1:8080/');
     expect(browserUrl('::1', 8080)).toBe('http://[::1]:8080/');
+    expect(browserUrl('0.0.0.0', 443, 'https')).toBe('https://localhost/');
+    expect(browserUrl('192.168.1.8', 3000, 'https')).toBe('https://192.168.1.8:3000/');
+    expect(browserUrl('::1', 8443, 'https')).toBe('https://[::1]:8443/');
   });
   it('opens on interactive desktops only when requested by default', () => {
     expect(shouldOpenBrowser({}, 'win32', true, true)).toBe(true);
