@@ -3,7 +3,6 @@ import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-do
 import type { Permission } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
 import { useI18n, type MessageKey } from '../i18n';
-import { InstallApp } from './InstallApp';
 import { ThemeToggle } from '../theme';
 
 interface NavItem {
@@ -268,7 +267,6 @@ export function Layout() {
           })}
         </nav>
         <div id="account-nav" className="sidebar-bottom">
-          <InstallApp />
           <div className="sidebar-footer">
             <Link to="/account" className="user-badge" title={t('nav.myAccount')}>
               <span className="user-avatar" aria-hidden="true">

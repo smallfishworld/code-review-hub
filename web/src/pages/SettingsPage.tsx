@@ -1,3 +1,4 @@
+import { TableWindow } from '../components/TableWindow';
 import { useEffect, useId, useState } from 'react';
 import {
   api,
@@ -8,6 +9,7 @@ import {
 } from '../api/client';
 import { errorText, useApi, usePageTitle } from '../api/hooks';
 import { usePermission } from '../auth/AuthContext';
+import { InstallApp } from '../components/InstallApp';
 import { useFlash } from '../components/Toast';
 import { LanguageSwitcher, useI18n } from '../i18n';
 
@@ -87,6 +89,8 @@ export function SettingsPage() {
         <LanguageSwitcher />
       </section>
 
+      <InstallApp settings />
+
       {canManageUsers && <BaseUrlCard />}
 
       <section className="card" aria-labelledby="deps-title">
@@ -113,7 +117,7 @@ export function SettingsPage() {
           </div>
         )}
         {deps.data && (
-          <div className="table-wrap">
+          <TableWindow label={t('settings.deps.caption')}>
             <table className="table">
               <caption className="visually-hidden">{t('settings.deps.caption')}</caption>
               <thead>
@@ -183,7 +187,7 @@ export function SettingsPage() {
                 })}
               </tbody>
             </table>
-          </div>
+          </TableWindow>
         )}
 
         {lastRepair && (
@@ -280,7 +284,7 @@ function BaseUrlCard() {
   /** Fill the input with a detected LAN address; reuse the console's own port. */
   const applyAddress = (address: string) => {
     const port = window.location.port;
-    setValue(`http://${address}${port ? `:${port}` : ''}`);
+    setValue(`${window.location.protocol}//${address}${port ? `:${port}` : ''}`);
   };
 
   const sourceLabel = info.data
@@ -371,7 +375,7 @@ function BaseUrlCard() {
           {detected.addresses.length === 0 ? (
             <p className="muted small">{t('settings.baseUrl.noAddresses')}</p>
           ) : (
-            <div>
+            <div className="address-list">
               {detected.addresses.map((a) => (
                 <div key={`${a.name}-${a.address}`} className="row-actions" style={{ marginBottom: 6 }}>
                   <code>{a.address}</code>

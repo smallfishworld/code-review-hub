@@ -12,7 +12,7 @@
  *   code-review-hub/
  *     bin/node                        bundled Node runtime
  *     start.sh                        terminal / systemd launcher
- *     code-review-hub.service.example systemd unit template
+ *     install-service.sh              systemd system / user installer + unit templates
  *     server/                         compiled server
  *     web/dist/                       built console (served by the server)
  *     node_modules/                   production dependencies only (linux prebuilds)
@@ -199,7 +199,7 @@ const startSh = `#!/bin/sh
 cd "$(dirname "$0")" || exit 1
 
 # Put the bundled ocr first on PATH so the platform's dependency probe finds it.
-PATH="$PWD/vendor/ocr:$PATH"
+PATH="$PWD/bin:$PWD/vendor/ocr:$PATH"
 export PATH
 
 # Data lives next to the launcher so the whole folder is portable.
@@ -215,31 +215,20 @@ if [ -z "$HTTPS_CERT_FILE" ]; then
 fi
 export HOST PORT PUBLIC_BASE_URL
 
+if [ "\${1:-}" = "--service" ]; then
+  export OPEN_BROWSER=false
+  exec "$PWD/bin/node" "$PWD/server/dist/index.js" --service
+fi
 exec "$PWD/bin/node" "$PWD/server/dist/index.js" --open-browser
 `;
 writeFileSync(join(PKG_DIR, 'start.sh'), startSh, 'utf8');
 chmodSync(join(PKG_DIR, 'start.sh'), 0o755);
 
-const systemdUnit = `[Unit]
-Description=Code Review Hub
-After=network.target
-
-[Service]
-Type=simple
-WorkingDirectory=/opt/code-review-hub
-ExecStart=/opt/code-review-hub/start.sh
-Restart=on-failure
-RestartSec=5
-Environment=OPEN_BROWSER=false
-Environment=PORT=3000
-Environment=HOST=0.0.0.0
-Environment=DATA_DIR=/var/lib/code-review-hub
-# Environment=PUBLIC_BASE_URL=http://your-host:3000
-
-[Install]
-WantedBy=multi-user.target
-`;
-writeFileSync(join(PKG_DIR, 'code-review-hub.service.example'), systemdUnit, 'utf8');
+for (const file of ['install-service.sh', 'code-review-hub.service.example',
+  'code-review-hub.user.service.example', 'service.env.example', 'SYSTEMD.md']) {
+  cpSync(join(ROOT, 'scripts', 'linux', file), join(PKG_DIR, file));
+}
+chmodSync(join(PKG_DIR, 'install-service.sh'), 0o755);
 
 // ---------------------------------------------------------------- docs
 const readme = `# Code Review Hub (Linux Portable Bundle v${PKG_VERSION}, ${ARCH})
@@ -261,7 +250,7 @@ Run \`./start.sh\` and open http://localhost:3000/ in your browser.
 | \`vendor/ocr/ocr\` | Bundled \`ocr\` CLI (linux-${ARCH}) |
 | \`node_modules/@colbymchenry/\` | Bundled CodeGraph MCP & local indexing runtime |
 | \`start.sh\` | Terminal / systemd launcher |
-| \`code-review-hub.service.example\` | systemd service unit template |
+| \`install-service.sh\`, \`*.service.example\`, \`service.env.example\`, [SYSTEMD.md](SYSTEMD.md) | System and user service setup |
 | \`data/\` | Created on first run: SQLite DB, encryption keys, workcopies, reports |
 
 ### Prerequisites
@@ -282,14 +271,7 @@ sudo dnf install -y subversion git
 ./start.sh
 \`\`\`
 
-To run as a systemd service:
-
-\`\`\`bash
-sudo cp code-review-hub.service.example /etc/systemd/system/code-review-hub.service
-# Edit paths & PUBLIC_BASE_URL inside the service file, then:
-sudo systemctl daemon-reload
-sudo systemctl enable --now code-review-hub
-\`\`\`
+Choose **one** service mode in [SYSTEMD.md](SYSTEMD.md): \`./install-service.sh --user\` (no sudo) or \`sudo ./install-service.sh --system\` (dedicated account). Check the environment file and existing DATA_DIR before enabling the service. Services default to loopback and do not open a browser.
 
 ### Environment Variables
 
@@ -318,12 +300,7 @@ Stop the service, replace \`bin/\`, \`server/\`, \`web/\`, \`node_modules/\`, \`
 
 ### systemd 常驻服务
 
-\`\`\`bash
-sudo cp code-review-hub.service.example /etc/systemd/system/code-review-hub.service
-# 按实际安装路径编辑后：
-sudo systemctl daemon-reload
-sudo systemctl enable --now code-review-hub
-\`\`\`
+详见 [SYSTEMD.md](SYSTEMD.md)。二选一：用户服务 \`./install-service.sh --user\`（无需 sudo），或系统服务 \`sudo ./install-service.sh --system\`（专用账号）。先核对环境文件和原 DATA_DIR，再启用服务。服务默认仅监听本机，不弹出浏览器。
 
 ### 升级
 

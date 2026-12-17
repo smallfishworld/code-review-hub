@@ -1,0 +1,20 @@
+[Unit]
+Description=Code Review Hub (user)
+
+[Service]
+Type=simple
+WorkingDirectory=%h/.local/opt/code-review-hub
+ExecStart=/bin/sh ./start.sh --service
+Environment=DATA_DIR=%h/.local/share/code-review-hub
+Environment=HOST=127.0.0.1
+Environment=OPEN_BROWSER=false
+EnvironmentFile=%h/.config/code-review-hub/service.env
+UMask=0077
+NoNewPrivileges=yes
+Restart=on-failure
+RestartSec=5s
+KillMode=mixed
+TimeoutStopSec=35s
+
+[Install]
+WantedBy=default.target

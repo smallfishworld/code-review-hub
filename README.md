@@ -42,7 +42,7 @@
 
 ### 安装 `ocr`
 
-Hub v0.2.6 的便携包已内置 [OCR v1.14.5-svn.3](https://github.com/smallfishworld/open-code-review-svn/releases/tag/v1.14.5-svn.3)。以下 npm 命令适用于从源码安装 Hub 的场景。
+Hub v0.2.8 的便携包已内置 [OCR v1.14.5-svn.3](https://github.com/smallfishworld/open-code-review-svn/releases/tag/v1.14.5-svn.3)。以下 npm 命令适用于从源码安装 Hub 的场景。
 
 ```bash
 npm install -g @smallfishworld/open-code-review-svn@1.14.5-svn.1
@@ -152,7 +152,14 @@ npm run package:linux -- --arch x64        # Linux x64 / arm64 → dist-linux/co
 ```
 
 - macOS 包内 `start.command` 可双击启动，`start.sh` 供 launchd 使用（附 plist 模板）；SVN 需目标机 `brew install subversion`。
-- Linux 包内 `start.sh` 可直接运行，附 `code-review-hub.service.example` systemd 模板。
+- Linux 包可直接运行 `./start.sh`，或从固定安装目录选择以下一种 [systemd 服务模式](scripts/linux/SYSTEMD.md)：
+
+| 模式 | 注册服务 | 核对配置后启动 |
+| --- | --- | --- |
+| 当前用户（无需 sudo） | `./install-service.sh --user` | `systemctl --user enable --now code-review-hub` |
+| 系统（专用非 root 账号） | `sudo ./install-service.sh --system` | `sudo systemctl enable --now code-review-hub` |
+
+服务默认只监听 `127.0.0.1:3000`，不会自动打开浏览器。首次启用前编辑脚本提示的 `service.env`，确认 `HOST`、`PORT` 和 `DATA_DIR`。从便携模式迁移时先停旧进程、备份整个数据目录并指定原路径；不要让两个实例共用数据库。
 - Windows 包内 `start.cmd` 可双击启动，`start-background.cmd` 供后台运行。
 
 ### 2.4 GitHub Actions 自动打包发布流水线
@@ -181,7 +188,7 @@ npm run package:linux -- --arch x64        # Linux x64 / arm64 → dist-linux/co
 
 #### 在 Chrome 安装为应用
 
-- 本机访问 `http://localhost:3000/` 或 `http://127.0.0.1:3000/`。登录页右上角或侧栏底部的「安装应用」会打开浏览器原生提示；浏览器暂未提供安装入口时显示「安装说明」。
+- 本机访问 `http://localhost:3000/` 或 `http://127.0.0.1:3000/`。进入「系统设置 → 安装说明」查看当前浏览器状态和安装方法。浏览器允许时，登录页和设置中都会显示「安装应用」按钮。
 - **内网 IP 的普通 HTTP 不是安全来源**，升级本身不会让 Chrome 弹出安装提示。远程使用受信任的 HTTPS 反向代理（站点根路径 `/`）或直接给 Hub 配置 HTTPS。证书须由客户端信任的 CA 签发，使用 IP 时须包含该 IP 的 SAN。仅修改 `PUBLIC_BASE_URL` 不会启用 HTTPS。
 - 桌面 Chrome 如提供「⋮ → 投放、保存和分享 → 将网页安装为应用」，也可从菜单安装。「创建快捷方式」仅保存入口。已安装的应用可能不会重复提示。
 
@@ -198,7 +205,7 @@ HTTPS_CERT_FILE=/etc/hub/fullchain.pem HTTPS_KEY_FILE=/etc/hub/private-key.pem .
 
 ```
 data/
-├── app.db              # SQLite（仓库/任务/报告索引/监控/通知/引擎/MCP/记忆）
+├── platform.db              # SQLite（仓库/任务/报告索引/监控/通知/引擎/MCP/记忆）
 ├── keys/secret.key     # AES-256-GCM 密钥文件（首次启动生成，POSIX 权限 0600）
 ├── reports/<task>.json # ocr 输出的评审原文
 ├── workcopies/<repo>/  # 每仓库的 SVN 工作副本 / Git 克隆缓存
@@ -206,7 +213,7 @@ data/
 └── ocr-home/<repo-id>/ # 每仓库隔离的 ocr 配置 HOME（LLM Provider + MCP 注入）
 ```
 
-备份时整体复制 `DATA_DIR` 即可（`keys/secret.key` 与 `app.db` 必须成对保留，否则已存凭据无法解密）。
+备份时整体复制 `DATA_DIR` 即可（`keys/secret.key` 与 `platform.db` 必须成对保留，否则已存凭据无法解密）。
 
 ---
 

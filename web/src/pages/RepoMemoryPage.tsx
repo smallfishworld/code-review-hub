@@ -1,3 +1,4 @@
+import { TableWindow } from '../components/TableWindow';
 import { useId, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { api, type MemoryEntry, type MemoryList } from '../api/client';
@@ -273,7 +274,7 @@ export function RepoMemoryPage() {
               <p className="muted">{t('memory.list.empty')}</p>
             )}
             {memory.data && memory.data.items.length > 0 && (
-              <div className="table-wrap">
+              <TableWindow label={t('memory.list.caption')}>
                 <table className="table">
                   <caption className="visually-hidden">{t('memory.list.caption')}</caption>
                   <thead>
@@ -354,7 +355,7 @@ export function RepoMemoryPage() {
                     ))}
                   </tbody>
                 </table>
-              </div>
+              </TableWindow>
             )}
           </section>
 

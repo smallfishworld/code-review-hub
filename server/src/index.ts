@@ -232,11 +232,27 @@ async function main() {
 
   app.addHook('onClose', async () => {
     monitor.stop();
-    queue.stop();
+    await queue.drainForShutdown();
     db.close();
   });
 
   await app.listen({ port, host });
+  if (process.argv.includes('--service')) {
+    // systemd sends SIGTERM to the main process first (KillMode=mixed).
+    // Leave time for the manager to reap children after our bounded drain.
+    process.once('SIGTERM', () => {
+      monitor.stop();
+      queue.stop();
+      setTimeout(() => {
+        console.warn('Service shutdown timed out; unfinished reviews will use startup recovery.');
+        process.exit(1);
+      }, 30_000);
+      void app.close().then(() => process.exit(0), (error) => {
+        console.error('Service shutdown failed:', error);
+        process.exit(1);
+      });
+    });
+  }
   app.log.info(`code review platform listening on ${protocol}://${host}:${port} (data: ${dataDir})`);
   if (webDist && shouldOpenBrowser(process.env, process.platform, Boolean(process.stdout.isTTY), process.argv.includes('--open-browser'))) {
     const address = app.server.address();

@@ -36,7 +36,12 @@ export const en: Record<MessageKey, string> = {
 
   'install.action': 'Install app',
   'install.help': 'Install help',
-  'install.insecure': 'Chrome cannot start installation from this insecure page. Use a trusted HTTPS address remotely, or localhost if Hub runs on this computer.',
+  'install.ready': 'Choose Install app and confirm in your browser to open Hub in its own window.',
+  'install.installed': 'Hub is installed or running in an app window.',
+  'install.unavailable': 'No install button is available right now. If installed, open Hub from your apps.',
+  'install.failed': 'Installation could not start. See Settings → Install help.',
+  'install.network': 'Use localhost on the Hub computer, or trusted HTTPS over the LAN. For IP access, include the IP in the certificate SAN. Changing the public base URL alone does not enable HTTPS.',
+  'install.insecure': 'Chrome cannot start installation from this insecure page.',
   'install.menu': 'In desktop Chrome, use ⋮ → Cast, save, and share → Install page as app if available. Create shortcut only saves a link to the page.',
 
   // Layout & Nav
