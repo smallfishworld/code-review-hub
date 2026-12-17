@@ -42,7 +42,7 @@ Pick a repository you use and verify the full end-to-end flow: **Push code → A
 
 ### Install `ocr`
 
-Hub v0.2.6 portable packages bundle [OCR v1.14.5-svn.3](https://github.com/smallfishworld/open-code-review-svn/releases/tag/v1.14.5-svn.3). The npm commands below are for installing Hub from source.
+Hub v0.2.8 portable packages bundle [OCR v1.14.5-svn.3](https://github.com/smallfishworld/open-code-review-svn/releases/tag/v1.14.5-svn.3). The npm commands below are for installing Hub from source.
 
 ```bash
 npm install -g @smallfishworld/open-code-review-svn@1.14.5-svn.1
@@ -84,6 +84,17 @@ Download the pre-built self-contained archive for your platform from [GitHub Rel
 | Linux | `arm64` | `code-review-hub-linux-arm64-v*.tar.gz` | `./start.sh` / systemd unit |
 
 ### 2.2 Build from Source
+
+#### Linux services (portable package)
+
+Choose one [systemd mode](scripts/linux/SYSTEMD.md) from the final installation directory:
+
+| Mode | Register | Start after checking the environment |
+| --- | --- | --- |
+| Current user (no sudo) | `./install-service.sh --user` | `systemctl --user enable --now code-review-hub` |
+| System (dedicated non-root user) | `sudo ./install-service.sh --system` | `sudo systemctl enable --now code-review-hub` |
+
+Both services default to `127.0.0.1:3000` and suppress browser launch. Review HOST, PORT and DATA_DIR in the indicated service.env before enabling. When migrating from the terminal, stop the old process, back up the complete data directory and point DATA_DIR to it. Never share a live database between instances.
 
 #### Linux
 
@@ -169,7 +180,7 @@ npm run package:linux -- --arch x64              # Linux x64 / arm64 (.tar.gz)
 
 #### Install in Chrome
 
-- On the Hub computer, use `http://localhost:3000/` or `http://127.0.0.1:3000/`. Select **Install app** on the sign-in toolbar or at the bottom of the sidebar. If the browser does not offer a native prompt, the control shows **Install help** instead.
+- On the Hub computer, use `http://localhost:3000/` or `http://127.0.0.1:3000/`. Open **Settings → Install help** for current browser status and instructions. When the browser allows it, **Install app** is available on both the sign-in toolbar and in Settings.
 - **Plain HTTP on a LAN IP is not a secure context.** Upgrading alone cannot enable in-page installation. Use a trusted HTTPS reverse proxy at the site root (`/`) or configure Hub directly. Clients must trust the issuing CA and the certificate must include an IP SAN when accessing Hub by IP. Setting only `PUBLIC_BASE_URL` does not enable TLS.
 - Desktop Chrome may also offer **⋮ → Cast, save, and share → Install page as app**. Creating a shortcut alone saves a link. Already installed apps may not prompt again.
 
@@ -186,7 +197,7 @@ Data directory layout:
 
 ```
 data/
-├── app.db              # SQLite (repos / tasks / reports / monitor / notifications / engines / MCP / memory)
+├── platform.db              # SQLite (repos / tasks / reports / monitor / notifications / engines / MCP / memory)
 ├── keys/secret.key     # AES-256-GCM master key (generated on first run, mode 0600)
 ├── reports/<task>.json # Raw ocr review output
 ├── workcopies/<repo>/  # Per-repo SVN working copies / Git clone caches
@@ -194,7 +205,7 @@ data/
 └── ocr-home/<repo-id>/ # Isolated ocr HOME per repo/slot (LLM Provider + MCP config)
 ```
 
-Back up by copying `DATA_DIR` as a whole (`keys/secret.key` and `app.db` must be kept together to decrypt stored credentials).
+Back up by copying `DATA_DIR` as a whole (`keys/secret.key` and `platform.db` must be kept together to decrypt stored credentials).
 
 ---
 

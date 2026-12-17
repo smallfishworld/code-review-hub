@@ -69,7 +69,7 @@ check_mode() {
   [[ $pid -gt 1 && $(ps -o uid= -p "$pid" | xargs) == "$(id -u "$owner")" ]]
   [[ $(sudo readlink "/proc/$pid/cwd") == "$bundle" ]]
   sudo grep -zqx 'OPEN_BROWSER=false' "/proc/$pid/environ"
-  sudo test -s "$data/app.db"
+  sudo test -s "$data/platform.db"
   key=$(sudo sha256sum "$data/keys/secret.key")
   sudo test -s "$data/initial-admin-password.txt"
   "${ctl[@]}" restart "$unit"

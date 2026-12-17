@@ -5,6 +5,22 @@ When preparing a new release, add a `## [X.Y.Z] - YYYY-MM-DD` section with `### 
 
 ---
 
+## [0.2.8] - 2026-12-17
+
+### English
+
+- Find Chrome installation help and browser status in **Settings**. The native install action is available there and on the sign-in page when supported. Plain HTTP on LAN addresses still requires a trusted HTTPS setup for in-page installation.
+- Tasks use the space left by the filters. Notification deliveries, other tables, audit and log lists now scroll within viewport-sized windows with keyboard access. The changes do not reduce the number of rows fetched.
+- Linux x64 and arm64 packages now include `install-service.sh --user` and `sudo ./install-service.sh --system`, unit templates, an environment example and SYSTEMD.md. Services default to loopback, run without root and do not launch a browser. Before enabling, stop the old instance and point DATA_DIR to your complete existing data directory.
+- All portable packages retain OCR v1.14.5-svn.3. This version supersedes the previously withdrawn v0.2.7.
+
+### 简体中文
+
+- 将 Chrome 安装说明和浏览器状态移到「系统设置」。浏览器支持时，设置和登录页均可直接「安装应用」。内网 IP 仍需可信 HTTPS 才能从页面发起安装。
+- 任务列表按筛选区下方的可用高度显示。通知投递记录、其他表格、审计和日志等长列表改为窗口内滚动，支持键盘操作，不缩减查询条数。
+- Linux x64、arm64 包新增用户服务和系统服务安装脚本、unit 模板、环境文件示例及 SYSTEMD.md。服务默认仅监听本机，非 root 运行，不打开浏览器。迁移前先停旧实例，将 DATA_DIR 指向原来的完整数据目录。
+- 全平台继续内置 OCR v1.14.5-svn.3。版本号高于曾撤回的 v0.2.7。
+
 ## [0.2.6] - 2026-12-16
 
 ### English
