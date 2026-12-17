@@ -79,6 +79,27 @@ function gatedExecutor() {
 }
 
 describe('TaskQueue lifecycle', () => {
+  it('drains active work but leaves queued reviews for the next service start', async () => {
+    const gate = gatedExecutor();
+    q = new TaskQueue(db, gate.executor, 1);
+    const repo = seedRepo(db);
+    const active = q.enqueue(repo, 'r1', 'manual');
+    const waiting = q.enqueue(repo, 'r2', 'manual');
+    const done = vi.fn();
+    const stopping = q.drainForShutdown().then(done);
+    await Promise.resolve();
+    expect(done).not.toHaveBeenCalled();
+    gate.release(active);
+    await stopping;
+    expect(q.get(active.id).status).toBe('succeeded');
+    expect(q.get(waiting.id).status).toBe('queued');
+    expect(gate.started.map(t => t.node)).toEqual(['r1']);
+    q = new TaskQueue(db, fakeExecutor(0));
+    q.recoverFromRestart();
+    await q.idle();
+    expect(q.get(waiting.id).status).toBe('succeeded');
+  });
+
   it('queues -> runs -> succeeds and emits completion events', async () => {
     q = new TaskQueue(db, fakeExecutor());
     const events: string[] = [];

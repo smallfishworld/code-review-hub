@@ -14,6 +14,7 @@ dist-win/
 .claude/
 .agents/
 dist-mac/
+dist-linux/
 
 # Internal company material (protocol extracts, pasted source, reference
 # archives, credentials). Keep local only, never publish to GitHub.

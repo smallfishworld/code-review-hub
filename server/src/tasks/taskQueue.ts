@@ -138,6 +138,14 @@ export class TaskQueue extends EventEmitter {
     this.stopped = true;
   }
 
+  /** Stop dispatching and drain only running work. Queued rows survive a service stop. */
+  async drainForShutdown(): Promise<void> {
+    this.stop();
+    while (this.inFlight > 0) {
+      await new Promise<void>((resolve) => this.idleWaiters.push(resolve));
+    }
+  }
+
   /** Re-arm after a service restart: stale running -> failed, queued -> requeued. */
   recoverFromRestart(): void {
     if (this.reports) {

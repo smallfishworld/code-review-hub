@@ -1106,11 +1106,13 @@
     }
 
     .task-results:has(.table-wrap) {
-      min-block-size: 0;
+      /* Keep the header, padding and minimum readable window inside the card
+         even when the filters consume most of a compact phone's viewport. */
+      min-block-size: calc(min(10rem, 32dvh) + 3rem + 2 * var(--pad-card));
     }
 
     .task-results .table-wrap {
-      min-block-size: min(10rem, 32dvh);
+      min-block-size: 0;
       max-block-size: 90dvh;
     }
 
