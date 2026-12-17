@@ -76,3 +76,13 @@ jobs:
 
       - name: Build server and web
         run: npm run build
+
+      - name: Exercise Linux archive with system and user service managers
+        if: runner.os == 'Linux'
+        timeout-minutes: 6
+        shell: bash
+        run: |
+          node scripts/release-ocr.mjs fetch linux-x64 release-ocr/ocr
+          node scripts/package-linux.mjs --out dist-linux --ocr-bin release-ocr/ocr
+          node scripts/release-ocr.mjs verify linux-x64 dist-linux/code-review-hub/vendor/ocr/ocr
+          bash scripts/smoke-systemd.sh dist-linux/code-review-hub-linux-x64-v*.tar.gz
