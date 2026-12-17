@@ -23,7 +23,7 @@ done
 export XDG_RUNTIME_DIR="/run/user/$(id -u)"
 export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
 sudo systemctl start "user@$(id -u).service"
-systemctl --user show-environment >/dev/null
+systemctl --user show -p Version --value >/dev/null
 cleanup() {
   if [[ $? != 0 ]]; then
     sudo journalctl -u "$unit" --no-pager -n 30 || true
@@ -82,5 +82,11 @@ check_mode() {
   if curl -fs --max-time 2 "$url/api/health"; then echo 'Port still open' >&2; exit 1; fi
   echo "$mode manager: installed, enabled, started, healthy, restarted and stopped as $owner on $port; persisted key verified"
 }
+# A shell-only XDG_CONFIG_HOME is not necessarily in the running manager's search path.
+if XDG_CONFIG_HOME="$RUNNER_TEMP/other-config" ./install-service.sh --user 2>"$RUNNER_TEMP/skew.log"; then
+  echo 'An unregistered user unit was reported as loaded' >&2
+  exit 1
+fi
+grep -q 'manager did not load' "$RUNNER_TEMP/skew.log"
 check_mode user "$user_data" "$user_env" "$(id -un)" 33071
 check_mode system "$system_data" "$system_env" "$name" 33072
