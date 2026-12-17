@@ -1,3 +1,4 @@
+import { TableWindow } from '../components/TableWindow';
 import { Fragment, useId, useMemo, useRef, useState } from 'react';
 import {
   api,
@@ -919,7 +920,7 @@ export function NotificationsPage() {
               <p className="muted">{t('notifications.list.empty')}</p>
             )}
             {channels.data && channels.data.length > 0 && (
-              <div className="table-wrap">
+              <TableWindow label={t('notifications.list.caption')}>
                 <table className="table">
                   <caption className="visually-hidden">{t('notifications.list.caption')}</caption>
                   <thead>
@@ -1004,7 +1005,7 @@ export function NotificationsPage() {
                     ))}
                   </tbody>
                 </table>
-              </div>
+              </TableWindow>
             )}
           </section>
 
@@ -1019,7 +1020,7 @@ export function NotificationsPage() {
               <p className="muted">{t('notifications.logs.empty')}</p>
             )}
             {logs.data && logs.data.length > 0 && (
-              <div className="table-wrap">
+              <TableWindow label={t('notifications.logs.caption')}>
                 <table className="table compact">
                   <caption className="visually-hidden">{t('notifications.logs.caption')}</caption>
                   <thead>
@@ -1057,7 +1058,7 @@ export function NotificationsPage() {
                     ))}
                   </tbody>
                 </table>
-              </div>
+              </TableWindow>
             )}
           </section>
         </div>

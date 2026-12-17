@@ -1,3 +1,4 @@
+import { TableWindow } from '../components/TableWindow';
 import { useId, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { api, type Repo, type Task, type TaskList } from '../api/client';
@@ -249,7 +250,7 @@ export function TriggerPage() {
           {result && result.length > 0 && (
             <section className="card" aria-labelledby="created-tasks-title">
               <h2 id="created-tasks-title">{t('trigger.created.title')}</h2>
-              <div className="table-wrap">
+              <TableWindow label={t('trigger.created.caption')}>
                 <table className="table">
                   <caption className="visually-hidden">{t('trigger.created.caption')}</caption>
                   <thead>
@@ -290,7 +291,7 @@ export function TriggerPage() {
                     ))}
                   </tbody>
                 </table>
-              </div>
+              </TableWindow>
             </section>
           )}
 
@@ -312,7 +313,7 @@ export function TriggerPage() {
               <p className="muted">{t('trigger.recent.empty')}</p>
             )}
             {recentTasks.data && recentTasks.data.items.length > 0 && (
-              <div className="table-wrap">
+              <TableWindow label={t('trigger.recent.caption')}>
                 <table className="table">
                   <caption className="visually-hidden">{t('trigger.recent.caption')}</caption>
                   <thead>
@@ -357,7 +358,7 @@ export function TriggerPage() {
                     ))}
                   </tbody>
                 </table>
-              </div>
+              </TableWindow>
             )}
           </section>
         </div>

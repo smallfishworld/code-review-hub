@@ -523,7 +523,7 @@
   /* Task detail bottom audit panels: side-by-side when both exist. */
   .audit-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(360px, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr));
     gap: var(--gap-layout);
     margin-block-end: var(--gap-layout);
   }
@@ -807,7 +807,7 @@
     z-index: 20;
     inset-block-start: calc(100% + 4px);
     inset-inline: 0;
-    max-block-size: 320px;
+    max-block-size: min(320px, 68dvh);
     overflow-y: auto;
     padding: 4px;
     background: var(--surface-solid);
@@ -1034,6 +1034,11 @@
     padding: 4px 10px;
   }
 
+  .install-guide p {
+    margin-block: 6px 0;
+    overflow-wrap: anywhere;
+  }
+
   /* --------------------------------------------------------------- tables */
   .table-wrap {
     /* position: relative keeps absolutely positioned descendants (the
@@ -1041,9 +1046,99 @@
        otherwise their containing block is the viewport and the wide table
        pushes them past the right edge, adding page-level overflow. */
     position: relative;
-    overflow-x: auto;
+    overflow: auto;
+    scroll-padding-block-start: 3rem; /* keep keyboard focus below sticky headers */
     margin-inline: -4px;
     padding-inline: 4px;
+  }
+
+  /* Bound the data, not the form or entire route. Small lists retain their
+     natural height; touch users can scroll on to the next card at either end. */
+  @media screen {
+    .table-wrap,
+    .audit-list,
+    .logs-file-list,
+    .address-list,
+    fieldset.provider-pool {
+      max-block-size: 68vh;
+      max-block-size: 68dvh;
+      overflow: auto;
+    }
+
+    .audit-list,
+    .logs-file-list,
+    .address-list,
+    fieldset.provider-pool {
+      overflow-wrap: anywhere;
+    }
+
+    /* Tasks is a single-list workspace. Use the height left by the actual
+       header and wrapped filters. On a very short screen allow the page to
+       scroll rather than clipping filters or shrinking the table to zero. */
+    .app-shell:has(.tasks-index) {
+      block-size: 100dvh;
+      grid-template-rows: minmax(0, 1fr);
+    }
+
+    .content:has(.tasks-index) {
+      min-block-size: 0;
+      padding-block-end: 16px;
+    }
+
+    .content-inner:has(.tasks-index),
+    .tasks-index {
+      block-size: 100%;
+    }
+
+    .tasks-index,
+    .task-results {
+      display: flex;
+      flex-direction: column;
+    }
+
+    .tasks-index > :not(.task-results),
+    .task-results > h2 {
+      flex: none;
+    }
+
+    .task-results {
+      margin-block-end: 0;
+    }
+
+    .task-results:has(.table-wrap) {
+      min-block-size: 0;
+    }
+
+    .task-results .table-wrap {
+      min-block-size: min(10rem, 32dvh);
+      max-block-size: 90dvh;
+    }
+
+    @media (max-width: 960px) {
+      .app-shell:has(.tasks-index) {
+        grid-template-rows: auto minmax(0, 1fr);
+      }
+    }
+
+    @media (max-width: 600px) {
+      .tasks-index .filter-row {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+
+      .tasks-index .toolbar-card {
+        padding: 12px;
+      }
+    }
+  }
+
+  @media print {
+    .table-wrap {
+      overflow: visible;
+    }
+
+    .table-wrap .table th {
+      position: static;
+    }
   }
 
   .table {
@@ -1873,7 +1968,7 @@
   }
 
   pre.raw {
-    max-height: 420px;
+    max-block-size: min(420px, 68dvh);
     overflow: auto;
     margin: 0;
     padding: 12px 14px;
@@ -2014,7 +2109,7 @@
     border: 1px solid var(--border);
     border-radius: var(--radius-sm);
     background: var(--code-bg);
-    block-size: clamp(420px, calc(100dvh - 340px), 800px);
+    block-size: min(68dvh, clamp(420px, calc(100dvh - 340px), 800px));
     padding: 8px 0;
   }
 

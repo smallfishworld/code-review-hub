@@ -1,3 +1,4 @@
+import { TableWindow } from '../components/TableWindow';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
@@ -121,7 +122,7 @@ export function TasksPage() {
   };
 
   return (
-    <div>
+    <div className="tasks-index">
       <div className="page-head">
         <div className="page-title-group">
           <h1>{t('tasks.pageTitle')}</h1>
@@ -210,14 +211,14 @@ export function TasksPage() {
         </div>
       )}
       {tasks.data && (
-        <section className="card" aria-labelledby="task-list-title">
+        <section className="card task-results" aria-labelledby="task-list-title">
           <h2 id="task-list-title">
             {t('tasks.list.title')}{' '}
             <span className="muted small">{t('tasks.list.total', { total: tasks.data.total })}</span>
           </h2>
           {tasks.data.items.length === 0 && <p className="muted">{t('tasks.list.empty')}</p>}
           {tasks.data.items.length > 0 && (
-            <div className="table-wrap">
+            <TableWindow label={t('tasks.list.caption')} key={JSON.stringify([repoId, repoType, status, trigger, author, node])}>
               <table className="table">
                 <caption className="visually-hidden">{t('tasks.list.caption')}</caption>
                 <thead>
@@ -269,7 +270,7 @@ export function TasksPage() {
                   ))}
                 </tbody>
               </table>
-            </div>
+            </TableWindow>
           )}
         </section>
       )}
@@ -619,7 +620,7 @@ function TaskDetail({ taskId }: { taskId: number }) {
           {report.data.issues.length === 0 ? (
             <p className="muted">{t('tasks.detail.noIssues')}</p>
           ) : (
-            <div className="table-wrap">
+            <TableWindow label={t('tasks.detail.issueListCaption')}>
               <table className="table report-table">
                 <caption className="visually-hidden">{t('tasks.detail.issueListCaption')}</caption>
                 <thead>
@@ -742,7 +743,7 @@ function TaskDetail({ taskId }: { taskId: number }) {
                   ))}
                 </tbody>
               </table>
-            </div>
+            </TableWindow>
           )}
           {(report.data.suppressedIssues?.length ?? 0) > 0 && (
             <details>
@@ -751,7 +752,7 @@ function TaskDetail({ taskId }: { taskId: number }) {
                   count: report.data.suppressedIssues!.length,
                 })}
               </summary>
-              <ul className="audit-list">
+              <ul className="audit-list" tabIndex={0}>
                 {report.data.suppressedIssues!.map((i) => (
                   <li key={i.id} className="small">
                     <span className="mono">{i.file ?? '—'}</span>
@@ -783,7 +784,7 @@ function TaskDetail({ taskId }: { taskId: number }) {
           {mcpAudit.data && mcpAudit.data.servers.length > 0 && (
             <section className="card" aria-labelledby="task-mcp-title">
               <h2 id="task-mcp-title">{t('tasks.detail.mcpAuditTitle')}</h2>
-              <ul className="audit-list">
+              <ul className="audit-list" tabIndex={0}>
                 {mcpAudit.data.servers.map((s) => (
                   <li key={s.serverId} className="small">
                     <span className="mono">{s.serverName}</span>
@@ -816,7 +817,7 @@ function TaskDetail({ taskId }: { taskId: number }) {
               <h2 id="task-memory-title">
                 {t('tasks.detail.memoryAuditTitle', { count: memoryAudit.data.count })}
               </h2>
-              <ul className="audit-list">
+              <ul className="audit-list" tabIndex={0}>
                 {memoryAudit.data.entries.map((m) => (
                   <li key={m.id} className="small">
                     <span className="tag">{m.kind}</span> {m.title}

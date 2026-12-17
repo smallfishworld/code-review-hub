@@ -1,3 +1,4 @@
+import { TableWindow } from '../components/TableWindow';
 import { Fragment, useId, useState } from 'react';
 import { api, type McpProbeResult, type McpServer } from '../api/client';
 import { errorText, useApi, usePageTitle } from '../api/hooks';
@@ -426,7 +427,7 @@ function ServerList(props: {
       <h2 id="mcp-list-title">{t('mcp.list.title')}</h2>
       {servers.length === 0 && <p className="muted">{t('mcp.list.empty')}</p>}
       {servers.length > 0 && (
-        <div className="table-wrap">
+        <TableWindow label={t('mcp.list.caption')}>
           <table className="table">
             <caption className="visually-hidden">{t('mcp.list.caption')}</caption>
             <thead>
@@ -507,7 +508,7 @@ function ServerList(props: {
               })}
             </tbody>
           </table>
-        </div>
+        </TableWindow>
       )}
     </section>
   );

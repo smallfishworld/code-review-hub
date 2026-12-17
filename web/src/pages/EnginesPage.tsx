@@ -1,3 +1,4 @@
+import { TableWindow } from '../components/TableWindow';
 import { Fragment, useState } from 'react';
 import { api, type Engine, type OcrConfig, type PiConfig, type Provider } from '../api/client';
 import { errorText, useApi, usePageTitle } from '../api/hooks';
@@ -382,7 +383,7 @@ export function EnginesPage() {
             <p className="muted">{t('engines.list.empty')}</p>
           )}
           {engines.data && engines.data.length > 0 && (
-            <div className="table-wrap">
+            <TableWindow label={t('engines.list.caption')}>
               <table className="table engine-table">
                 <caption className="visually-hidden">{t('engines.list.caption')}</caption>
                 <thead>
@@ -485,7 +486,7 @@ export function EnginesPage() {
                   ))}
                 </tbody>
               </table>
-            </div>
+            </TableWindow>
           )}
         </section>
       </div>

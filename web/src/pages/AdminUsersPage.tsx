@@ -1,3 +1,4 @@
+import { TableWindow } from '../components/TableWindow';
 import { useId, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
@@ -634,7 +635,7 @@ export function AdminUsersPage() {
 
           <section className="card grow">
             <h2>账号列表</h2>
-            <div className="table-wrap">
+            <TableWindow label="账号列表">
               <table className="table">
                 <thead>
                   <tr>
@@ -704,7 +705,7 @@ export function AdminUsersPage() {
                   ))}
                 </tbody>
               </table>
-            </div>
+            </TableWindow>
           </section>
         </div>
         </>
@@ -771,7 +772,7 @@ export function AdminUsersPage() {
 
           <section className="card grow">
             <h2>角色列表</h2>
-            <div className="table-wrap">
+            <TableWindow label="角色列表">
               <table className="table">
                 <thead>
                   <tr>
@@ -828,7 +829,7 @@ export function AdminUsersPage() {
                   ))}
                 </tbody>
               </table>
-            </div>
+            </TableWindow>
           </section>
         </div>
       )}
@@ -854,7 +855,7 @@ export function AdminUsersPage() {
           {(registrations.data ?? []).length === 0 ? (
             <p className="muted">暂无注册申请。</p>
           ) : (
-            <div className="table-wrap">
+            <TableWindow label="注册申请">
               <table className="table">
                 <thead>
                   <tr>
@@ -990,7 +991,7 @@ export function AdminUsersPage() {
                   ))}
                 </tbody>
               </table>
-            </div>
+            </TableWindow>
           )}
         </section>
       )}
@@ -998,7 +999,7 @@ export function AdminUsersPage() {
       {tab === 'audit' && (
         <section className="card">
           <h2>安全与权限审计日志</h2>
-          <div className="table-wrap">
+          <TableWindow label="安全与权限审计日志">
             <table className="table compact">
               <thead>
                 <tr>
@@ -1025,7 +1026,7 @@ export function AdminUsersPage() {
                 ))}
               </tbody>
             </table>
-          </div>
+          </TableWindow>
         </section>
       )}
     </div>

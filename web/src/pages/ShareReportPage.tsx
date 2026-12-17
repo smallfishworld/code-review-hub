@@ -1,3 +1,4 @@
+import { TableWindow } from '../components/TableWindow';
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { useFlash } from '../components/Toast';
@@ -549,7 +550,7 @@ function ShareReportView({ token }: { token: string }) {
                   </button>
                 </div>
               ) : (
-                <div className="table-wrap">
+                <TableWindow label="评审意见">
                   <table className="table report-table">
                     <thead>
                       <tr>
@@ -660,7 +661,7 @@ function ShareReportView({ token }: { token: string }) {
                       ))}
                     </tbody>
                   </table>
-                </div>
+                </TableWindow>
               )}
             </section>
           </>

@@ -1,3 +1,4 @@
+import { TableWindow } from '../components/TableWindow';
 import { useEffect, useId, useState } from 'react';
 import { api, type Engine, type MonitorRule, type Repo } from '../api/client';
 import { errorText, useApi, usePageTitle } from '../api/hooks';
@@ -323,7 +324,7 @@ export function MonitorPage() {
                 <h3>{t('monitor.log.title')}</h3>
                 {status.recentLog.length === 0 && <p className="muted">{t('monitor.log.empty')}</p>}
                 {status.recentLog.length > 0 && (
-                  <div className="table-wrap">
+                  <TableWindow label={t('monitor.log.caption')}>
                     <table className="table compact">
                       <caption className="visually-hidden">{t('monitor.log.caption')}</caption>
                       <thead>
@@ -353,7 +354,7 @@ export function MonitorPage() {
                         ))}
                       </tbody>
                     </table>
-                  </div>
+                  </TableWindow>
                 )}
               </>
             )}

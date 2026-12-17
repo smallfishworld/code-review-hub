@@ -1,3 +1,4 @@
+import { TableWindow } from '../components/TableWindow';
 import { useEffect, useId, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api, type Engine, type Provider, type Repo } from '../api/client';
@@ -497,7 +498,7 @@ export function ReposPage() {
             </p>
           )}
           {repos.data && repos.data.length > 0 && (
-            <div className="table-wrap">
+            <TableWindow label={t('repos.list.caption')}>
               <table className="table repo-table">
                 <caption className="visually-hidden">{t('repos.list.caption')}</caption>
                 <thead>
@@ -608,7 +609,7 @@ export function ReposPage() {
                   ))}
                 </tbody>
               </table>
-            </div>
+            </TableWindow>
           )}
         </section>
       </div>

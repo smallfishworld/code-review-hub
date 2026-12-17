@@ -198,7 +198,7 @@ export function LogsPage() {
           </div>
         )}
 
-        <div className="logs-view" ref={scrollerRef} onScroll={onScroll}>
+        <div className="logs-view" tabIndex={0} role="region" aria-label={t('logs.consoleAria')} ref={scrollerRef} onScroll={onScroll}>
           {filtered.length === 0 && !error && <p className="muted logs-empty">{t('logs.empty')}</p>}
           <ol className="logs-list">
             {filtered.map((l, i) => (
@@ -222,7 +222,7 @@ export function LogsPage() {
         {files.length === 0 ? (
           <p className="muted">{t('logs.files.empty')}</p>
         ) : (
-          <ul className="logs-file-list">
+          <ul className="logs-file-list" tabIndex={0} aria-labelledby="logfiles-title">
             {files.map((f) => (
               <li key={f.name} className="logs-file-item">
                 <a href={`/api/logs/files/${f.name}`} download className="mono">

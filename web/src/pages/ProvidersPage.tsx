@@ -1,3 +1,4 @@
+import { TableWindow } from '../components/TableWindow';
 import { Fragment, useId, useState } from 'react';
 import { api, type Provider } from '../api/client';
 import { errorText, useApi, usePageTitle } from '../api/hooks';
@@ -239,7 +240,7 @@ export function ProvidersPage() {
             <p className="muted">{t('providers.list.empty')}</p>
           )}
           {providers.data && providers.data.length > 0 && (
-            <div className="table-wrap">
+            <TableWindow label={t('providers.list.caption')}>
               <table className="table">
                 <caption className="visually-hidden">{t('providers.list.caption')}</caption>
                 <thead>
@@ -338,7 +339,7 @@ export function ProvidersPage() {
                   })}
                 </tbody>
               </table>
-            </div>
+            </TableWindow>
           )}
         </section>
       </div>

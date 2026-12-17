@@ -34,7 +34,12 @@ export const zhCN = {
 
   'install.action': '安装应用',
   'install.help': '安装说明',
-  'install.insecure': '当前地址不是安全来源，Chrome 无法从页面发起安装。远程访问请使用受信任的 HTTPS 地址；如果浏览器和 Hub 在同一台电脑上，也可用 localhost 访问。',
+  'install.ready': '点击「安装应用」，按浏览器提示确认，即可在独立窗口打开 Hub。',
+  'install.installed': '已安装或正在应用窗口中使用 Hub。',
+  'install.unavailable': '浏览器暂未提供安装按钮。如果已安装，请从应用列表打开 Hub。',
+  'install.failed': '浏览器未能发起安装，请查看「系统设置 → 安装说明」。',
+  'install.network': '在本机可用 localhost，内网访问需使用受信任的 HTTPS。按 IP 访问时，证书的 SAN 必须包含该 IP。仅修改公网访问地址不会启用 HTTPS。',
+  'install.insecure': '当前地址不是安全来源，Chrome 无法从页面发起安装。',
   'install.menu': '桌面 Chrome 如有「⋮ → 投放、保存和分享 → 将网页安装为应用」，可从菜单安装。「创建快捷方式」只保存网页入口。',
 
   // Layout & Nav
