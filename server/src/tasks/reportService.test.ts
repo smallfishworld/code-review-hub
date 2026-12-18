@@ -92,19 +92,19 @@ describe('parseOcrReport (real ocr jsonOutput shape)', () => {
     expect(r.comments[0].content).toContain('内存分配');
     expect(r.comments[0].suggestion).toContain('buf.clear()');
     expect(r.comments[1].severity).toBe('high');
-    expect(r.summary).toContain('评审 3 个文件');
+    expect(r.summary).toBe('评审 3 个文件，发现 2 个缺陷（高危 1、中危 1）');
   });
 
-  it('parses the Git sample: zero comments + ocr message as summary', () => {
+  it('parses the Git sample: zero comments as clean Chinese summary', () => {
     const r = parseOcrReport(REAL_GIT_SAMPLE);
     expect(r.issueCount).toBe(0);
-    expect(r.summary).toBe('[success] 评审 1 个文件，No comments generated. Looks good to me.');
+    expect(r.summary).toBe('评审 1 个文件，未发现缺陷');
   });
 
   it('tolerates minimal legacy output without summary/message', () => {
     const r = parseOcrReport(MINIMAL_SAMPLE);
     expect(r.issueCount).toBe(1);
-    expect(r.summary).toContain('1 条评审意见');
+    expect(r.summary).toBe('发现 1 个缺陷');
   });
 
   it('rejects non-object JSON', () => {

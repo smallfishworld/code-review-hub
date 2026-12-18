@@ -13,7 +13,7 @@ import { useConfirm } from '../components/ConfirmDialog';
 import { useFlash } from '../components/Toast';
 import { useI18n, type MessageKey } from '../i18n';
 
-const PLACEHOLDERS = ['{{repo}}', '{{node}}', '{{author}}', '{{status}}', '{{summary}}', '{{report_url}}'];
+const PLACEHOLDERS = ['{{repo}}', '{{node}}', '{{author}}', '{{status}}', '{{summary}}', '{{issue_count}}', '{{report_url}}'];
 
 type Trigger = 'all' | 'failed_only' | 'success_only';
 

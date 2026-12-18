@@ -5,6 +5,22 @@ When preparing a new release, add a `## [X.Y.Z] - YYYY-MM-DD` section with `### 
 
 ---
 
+## [0.2.9] - 2026-12-18
+
+### English
+
+- Shortened desktop and webhook notification summaries (capped around 80 characters) and normalized them to Chinese with explicit defect counts and severity breakdowns (removing raw English OCR/LLM boilerplate).
+- Updated `parseOcrReport` to emit clean Chinese defect counts instead of English `status`/`message` overrides.
+- Tightened the Pi Engine system prompt to generate concise 1–2 sentence summaries in the configured language.
+- Added the `{{issue_count}}` placeholder for notification templates.
+
+### 简体中文
+
+- 优化推送给桌面端与机器人渠道的通知摘要：自动控制在 80 字以内、统一为中文并明确标出缺陷总数与严重程度分布（如「发现 3 个缺陷（严重 1、高危 1、中危 1）」或「未发现缺陷」），避免出现英文冗长原文。
+- 修复 OCR 报告解析时被英文 `message` / `[status]` 覆盖的问题，统一输出中文缺陷统计摘要。
+- 收紧 Pi 引擎提示词，要求按配置语言输出简短直观的 1–2 句结论摘要。
+- 通知模板新增 `{{issue_count}}` 占位符，可在自定义模板中直接引用缺陷个数。
+
 ## [0.2.8] - 2026-12-17
 
 ### English

@@ -66,6 +66,7 @@ export interface NotificationContext {
   commit_date: string;
   status: string;
   summary: string;
+  issue_count?: string;
   report_url: string;
 }
 

@@ -1,7 +1,12 @@
 import type Database from 'better-sqlite3';
 import type { TaskRecord } from '../tasks/taskQueue.js';
 import type { TaskEventHub } from '../tasks/taskEvents.js';
-import type { ReportService } from '../tasks/reportService.js';
+import {
+  formatSeverityBreakdown,
+  type ReportService,
+  type StoredIssue,
+  type StoredReport,
+} from '../tasks/reportService.js';
 import { ChannelError, type ChannelService, type ChannelDto } from './channelService.js';
 import type { EmailChannel } from './emailChannel.js';
 import type { ChatChannel } from './chatChannel.js';
@@ -65,6 +70,68 @@ export interface ManualPushResult {
 }
 
 const defaultSleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
+function truncateText(text: string, limit: number): string {
+  if (limit <= 0 || text.length <= limit) return text;
+  return `${text.slice(0, Math.max(1, limit - 1)).trimEnd()}…`;
+}
+
+function cleanInlineText(text: string): string {
+  return text.replace(/\s+/g, ' ').trim();
+}
+
+/**
+ * Format a concise Chinese notification summary suitable for desktop toast
+ * popups: short (~80 chars), never raw English OCR/LLM prose, and always
+ * stating the exact defect count (with severity breakdown when available).
+ */
+export function formatNotificationSummary(
+  report: Pick<StoredReport, 'summary' | 'issueCount'> | null,
+  issues: readonly Pick<StoredIssue, 'file' | 'description' | 'severity'>[],
+  maxLength = 80
+): string {
+  const total = issues.length > 0 ? issues.length : (report?.issueCount ?? 0);
+  const breakdown = formatSeverityBreakdown(issues);
+  const defectHead =
+    total === 0
+      ? '未发现缺陷'
+      : `发现 ${total} 个缺陷${breakdown ? `（${breakdown}）` : ''}`;
+
+  const raw = report?.summary ?? '';
+  const cleaned = cleanInlineText(
+    raw
+      .replace(/^\[[a-z_-]+\]\s*/i, '')
+      .replace(/\s*(No comments generated\.?|Review finished\.?|Looks good to me\.?)\s*/gi, ' ')
+  ).replace(/[，,：:]\s*$/, '');
+
+  if (!/[\u4e00-\u9fff]/.test(cleaned)) {
+    if (total === 0) return '未发现缺陷';
+    const zhIssue = issues.find((i) => /[\u4e00-\u9fff]/.test(i.description));
+    if (zhIssue) {
+      return truncateText(`${defectHead}：${cleanInlineText(zhIssue.description)}`, maxLength);
+    }
+    const files = [
+      ...new Set(
+        issues
+          .map((i) => (i.file ?? '').trim().split(/[\\/]/).pop() ?? '')
+          .filter(Boolean)
+      ),
+    ];
+    if (files.length > 0) {
+      const hint = files.length === 1 ? `涉及 ${files[0]}` : `涉及 ${files[0]} 等 ${files.length} 个文件`;
+      return truncateText(`${defectHead}，${hint}`, maxLength);
+    }
+    return truncateText(defectHead, maxLength);
+  }
+
+  if (/(发现\s*\d+\s*[个条]|未发现(缺陷|评审问题|问题))/.test(cleaned)) {
+    return truncateText(cleaned, maxLength);
+  }
+  if (/^评审\s*\d+\s*个文件$/.test(cleaned)) {
+    return truncateText(`${cleaned}，${defectHead}`, maxLength);
+  }
+  return truncateText(`${defectHead}：${cleaned}`, maxLength);
+}
 
 /**
  * Push-safe repository label for notification templates. Notifications leave
@@ -275,6 +342,7 @@ export class NotificationSender {
       commit_date: formatCommitDate(new Date().toISOString()),
       status: '待审批',
       summary: `新用户 ${req.displayName}（${req.username}）申请注册账号${req.reason ? `，理由：${req.reason}` : ''}`,
+      issue_count: '0',
       report_url: approvalUrl,
     };
 
@@ -318,13 +386,18 @@ export class NotificationSender {
         commit_date: task.commitDate ? formatCommitDate(task.commitDate) : '',
         status: statusLabel(task.status),
         summary: `【管理员排查】上库人：${commitAuthor}；${reason}`,
+        issue_count: '0',
         // Link admins directly to the console task detail page to inspect logs.
         report_url: `${this.baseUrl()}/tasks/${task.id}`,
       };
     }
 
     const report = this.reports.get(task.id);
-    const summary = report?.summary ?? '评审完成（无报告摘要）';
+    const issues = report ? this.reports.issues(task.id, { sortBySeverity: true }) : [];
+    const issueCount = issues.length > 0 ? issues.length : (report?.issueCount ?? 0);
+    const summary = report
+      ? formatNotificationSummary(report, issues)
+      : '评审完成（无报告摘要）';
     return {
       repo: repoDisplayName(repo?.name ?? `repo#${task.repoId}`),
       repo_url: repo?.url ?? '',
@@ -334,6 +407,7 @@ export class NotificationSender {
       commit_date: task.commitDate ? formatCommitDate(task.commitDate) : '',
       status: statusLabel(task.status),
       summary,
+      issue_count: String(issueCount),
       // Prefer the share link: recipients get a read-only report page that
       // needs no login. Fallback = console URL (e.g. share table missing).
       report_url:

@@ -40,6 +40,27 @@ export interface ParsedReport {
   comments: ReportComment[];
 }
 
+const SEVERITY_LABELS: [string, string][] = [
+  ['critical', '严重'],
+  ['high', '高危'],
+  ['medium', '中危'],
+  ['low', '低危'],
+];
+
+export function formatSeverityBreakdown(items: readonly { severity?: string | null }[]): string {
+  const counts = new Map<string, number>();
+  for (const item of items) {
+    const key = (item.severity ?? '').trim().toLowerCase();
+    if (key) counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  const parts: string[] = [];
+  for (const [key, label] of SEVERITY_LABELS) {
+    const count = counts.get(key);
+    if (count) parts.push(`${label} ${count}`);
+  }
+  return parts.join('、');
+}
+
 /** Tolerant per-issue parsing, with optional validation for new engine output. */
 export function parseOcrReport(rawJson: string, requireReview = false): ParsedReport {
   const data = JSON.parse(rawJson) as Record<string, unknown>;
@@ -69,21 +90,15 @@ export function parseOcrReport(rawJson: string, requireReview = false): ParsedRe
   }
   const filesReviewed = typeof summaryObj?.files_reviewed === 'number' ? summaryObj.files_reviewed : undefined;
 
-  let summary: string;
   const message = typeof data.message === 'string' ? data.message : undefined;
   const status = typeof data.status === 'string' ? data.status : undefined;
-  if (message && typeof data.comments !== 'undefined') {
-    // ocr provides its own message ("No comments generated. ..." etc.)
-    summary = message;
-  } else if (rawComments.length === 0) {
-    summary = '未发现评审问题';
-  } else {
-    summary = `发现 ${rawComments.length} 条评审意见`;
-  }
+  const breakdown = formatSeverityBreakdown(comments);
+  let summary = comments.length === 0
+    ? '未发现缺陷'
+    : `发现 ${comments.length} 个缺陷${breakdown ? `（${breakdown}）` : ''}`;
   if (filesReviewed !== undefined) {
     summary = `评审 ${filesReviewed} 个文件，${summary}`;
   }
-  if (status) summary = `[${status}] ${summary}`;
 
   return { status, message, summary, issueCount: comments.length, comments };
 }

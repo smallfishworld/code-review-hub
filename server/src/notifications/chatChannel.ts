@@ -26,6 +26,7 @@ export const PLACEHOLDERS = [
   'commit_date',
   'status',
   'summary',
+  'issue_count',
   'report_url',
 ] as const;
 
@@ -86,6 +87,7 @@ export function sampleContext(): NotificationContext {
     commit_date: formatCommitDate(new Date().toISOString()),
     status: statusLabel('succeeded'),
     summary: '这是一条测试通知，收到即表示渠道配置正确。',
+    issue_count: '0',
     report_url: 'http://localhost:3000/tasks/0',
   };
 }

@@ -11,7 +11,7 @@ import { ChannelService } from './channelService.js';
 import { EmailChannel, type SmtpSettings, type MailTransport } from './emailChannel.js';
 import { ChatChannel } from './chatChannel.js';
 import { GatewayChannel } from './gatewayChannel.js';
-import { NotificationSender } from './notificationSender.js';
+import { NotificationSender, formatNotificationSummary } from './notificationSender.js';
 import { ReportService } from '../tasks/reportService.js';
 import { TaskEventHub } from '../tasks/taskEvents.js';
 import { TaskQueue, type TaskRecord } from '../tasks/taskQueue.js';
@@ -586,5 +586,67 @@ describe('notification sender', () => {
     // Rejects non-succeeded tasks
     const failedTask = addTask(repoId, 'failed', 'err');
     await expect(s.pushTask(failedTask.id)).rejects.toThrow('仅支持推送已完成的评审任务报告');
+  });
+
+  it('formats concise Chinese notification summaries with defect counts and supports {{issue_count}}', async () => {
+    const longZh = '本次提交主要调整了缓存淘汰策略并重构了多个核心模块中的锁粒度控制逻辑，整体结构清晰但在异常回滚与并发释放路径上仍存在几处值得关注的风险点，建议优先修复后再合入主干分支。'.repeat(2);
+    const shortLong = formatNotificationSummary(
+      { summary: longZh, issueCount: 3 },
+      [
+        { file: 'src/cache.ts', description: '空指针解引用', severity: 'critical' },
+        { file: 'src/lock.ts', description: '锁未释放', severity: 'high' },
+        { file: 'src/pool.ts', description: '边界检查缺失', severity: 'medium' },
+      ]
+    );
+    expect(shortLong.length).toBeLessThanOrEqual(80);
+    expect(shortLong.startsWith('发现 3 个缺陷（严重 1、高危 1、中危 1）：')).toBe(true);
+    expect(shortLong.endsWith('…')).toBe(true);
+
+    const englishWithIssues = formatNotificationSummary(
+      { summary: 'Found potential null pointer dereference and missing bounds check across two modules.', issueCount: 2 },
+      [
+        { file: 'src/main.cpp', description: 'Buffer overflow in parser', severity: 'high' },
+        { file: 'include/util.h', description: 'Null deref', severity: 'medium' },
+      ]
+    );
+    expect(englishWithIssues).toBe('发现 2 个缺陷（高危 1、中危 1），涉及 main.cpp 等 2 个文件');
+
+    const englishZero = formatNotificationSummary(
+      { summary: '[success] 评审 1 个文件，No comments generated. Looks good to me.', issueCount: 0 },
+      []
+    );
+    expect(englishZero).toBe('评审 1 个文件，未发现缺陷');
+
+    // End-to-end context & {{issue_count}} placeholder in gateway channel
+    const repoId = addRepo();
+    const task = addTask(repoId, 'succeeded');
+    const reportRes = db.prepare(
+      `INSERT INTO report (task_id, summary, issue_count, raw_path, parsed_ok)
+       VALUES (?, 'Modified auth middleware without token expiry check.', 2, '/tmp/pi.json', 1)`
+    ).run(task.id);
+    const reportId = Number(reportRes.lastInsertRowid);
+    db.prepare(
+      `INSERT INTO report_issue (report_id, file, severity, description) VALUES (?, 'src/auth.ts', 'high', '未校验令牌过期时间')`
+    ).run(reportId);
+    db.prepare(
+      `INSERT INTO report_issue (report_id, file, severity, description) VALUES (?, 'src/session.ts', 'low', '缺少日志脱敏')`
+    ).run(reportId);
+
+    channels.create({
+      type: 'gateway',
+      name: 'gw-count',
+      apiUrl: 'http://gw.example.com/api/send-batch',
+      template: '【评审】{{repo}} {{node}}（{{issue_count}} 缺陷）\n{{summary}}',
+      enabled: true,
+    });
+
+    const { email } = fakeEmail();
+    const { chat } = fakeChat();
+    const { gateway, requests } = fakeGateway();
+    await sender(email, chat, { attempts: 1 }, gateway).notify(task);
+
+    const item = requests[0].items[0] as { title: string; body: string };
+    expect(item.title).toBe(`【评审】demo-repo ${task.node}（2 缺陷）`);
+    expect(item.body).toBe('发现 2 个缺陷（高危 1、低危 1）：未校验令牌过期时间');
   });
 });

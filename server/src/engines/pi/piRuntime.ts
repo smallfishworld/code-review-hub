@@ -32,7 +32,7 @@ function buildSystemPrompt(input: PiInput, maxTurns: number): string {
   const instructions = input.config.instructions?.trim() || '关注可复现、具体且有影响的缺陷。';
   const sections = [
     '你是一名谨慎的代码评审员。只报告有证据支持、可能造成实际影响的问题；不要报告风格偏好或纯猜测。',
-    `请使用${language}写 summary、description 和 suggestion。`,
+    `请务必使用${language}写 summary、description 和 suggestion；summary 须简洁（1–2 句、不超过 80 字），直接概括本次变更及主要缺陷结论。`,
     `本次最多进行 ${maxTurns} 轮模型请求。`,
     `项目评审规则：\n${instructions}`,
     '你只拥有 get_diff、read_file、search_code、list_files、submit_review 五个只读或提交工具。不要尝试调用其他工具，不要执行 shell 或写入文件。',
