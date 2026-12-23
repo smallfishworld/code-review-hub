@@ -1,7 +1,7 @@
 import type { PiConfig } from './contracts.js';
 
-export const MAX_CHUNK_BYTES = 32 * 1024;
-export const MAX_CHUNKS = 100;
+export const MAX_CHUNKS = 1000;
+export const MAX_PATCH_KIB = 16384;
 
 export const PI_DEFAULTS: Readonly<PiConfig> = {
   language: '简体中文',
@@ -11,11 +11,12 @@ export const PI_DEFAULTS: Readonly<PiConfig> = {
   timeoutSec: 3600,
   useMemory: true,
   instructions: '',
-  // Added after V1. Stored configs lack these keys and take the V1 behaviour.
   reasoning: 'auto',
   contextWindow: 128_000,
   unreviewable: 'fail',
-  largeHunks: 'fail',
+  largeHunks: 'split',
+  maxChunks: 100,
+  maxPatchKiB: 3200,
   maxTokensField: 'default',
 };
 
@@ -53,6 +54,12 @@ export function parsePiConfig(input: unknown): PiConfig {
   }
   if (!['fail', 'skip'].includes(config.unreviewable as string)) {
     throw new Error('不可评审内容处理方式无效');
+  }
+  if (!Number.isInteger(config.maxChunks) || config.maxChunks < 1 || config.maxChunks > MAX_CHUNKS) {
+    throw new Error(`补丁块数上限须为 1 到 ${MAX_CHUNKS} 的整数`);
+  }
+  if (!Number.isInteger(config.maxPatchKiB) || config.maxPatchKiB < 1 || config.maxPatchKiB > MAX_PATCH_KIB) {
+    throw new Error(`补丁采集上限须为 1 到 ${MAX_PATCH_KIB} KiB 的整数`);
   }
   if (!['fail', 'split'].includes(config.largeHunks as string)) {
     throw new Error('超大差异段处理方式无效');

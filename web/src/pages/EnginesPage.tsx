@@ -19,7 +19,9 @@ const DEFAULT_PI: PiConfig = {
   reasoning: 'auto',
   contextWindow: 128000,
   unreviewable: 'fail',
-  largeHunks: 'fail',
+  largeHunks: 'split',
+  maxChunks: 100,
+  maxPatchKiB: 3200,
   maxTokensField: 'default',
 };
 const DEFAULT_OCR: OcrConfig = { concurrency: 8, llmMaxConcurrency: 4 };
@@ -282,6 +284,16 @@ export function EnginesPage() {
                     </select>
                   </label>
                   <label>
+                    {t('engines.pi.maxChunks')}
+                    <input type="number" min={1} max={1000} required value={config.maxChunks}
+                      onChange={(e) => setConfig({ ...config, maxChunks: Number(e.target.value) })} />
+                  </label>
+                  <label>
+                    {t('engines.pi.maxPatchKiB')}
+                    <input type="number" min={1} max={16384} required value={config.maxPatchKiB}
+                      onChange={(e) => setConfig({ ...config, maxPatchKiB: Number(e.target.value) })} />
+                  </label>
+                  <label>
                     {t('engines.pi.maxTokensField')}
                     <select
                       value={config.maxTokensField}
@@ -299,6 +311,10 @@ export function EnginesPage() {
                       onChange={(e) => setConfig({ ...config, tokenBudget: Number(e.target.value) })} />
                   </label>
                 </div>
+                <p className="muted small">{t('engines.pi.chunkHint', {
+                  size: Number((Math.min(131072, Math.max(2048, Math.floor(config.contextWindow / 2))) / 1024).toFixed(2)),
+                  count: Math.min(config.maxTurns, config.maxChunks),
+                })}</p>
                 <p className="muted small">{t('engines.pi.budgetHint')}</p>
                 <p className="muted small">{t('engines.pi.localHint')}</p>
                 <label className="checkbox">

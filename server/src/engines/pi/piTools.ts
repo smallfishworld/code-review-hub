@@ -47,7 +47,7 @@ export function validatePiReport(
 ): NormalizedReport {
   if (!record(value)) throw new Error('submit_review requires a report object');
   const summary = typeof value.summary === 'string' ? value.summary.trim() : '';
-  // A stored report is the union of up to 100 validated patch reports.
+  // Stored reports can include every validated chunk, regardless of later config changes.
   const parts = changedFiles === undefined ? MAX_CHUNKS : 1;
   if (!summary || summary.length > parts * (MAX_SUMMARY + 1) - 1) throw new Error('Review summary is missing or too long');
   if (!Array.isArray(value.issues) || value.issues.length > parts * MAX_ISSUES) {

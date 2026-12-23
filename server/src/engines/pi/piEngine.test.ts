@@ -500,19 +500,30 @@ describe('Pi engine through the hub', () => {
     expect(requests).toHaveLength(0);
   });
 
-  it('splits an oversized hunk only when the engine says so', async () => {
-    const { id, node } = repo('git', { 'big.txt': Array.from({ length: 1000 }, (_, i) => `line ${i} ${'v'.repeat(40)}\n`).join('') });
+  it.each(['git', 'svn'] as const)('splits an oversized %s hunk by default and respects strict mode', async (type) => {
+    setConfig({ ...PI_DEFAULTS, maxPatchKiB: 32 });
+    const { id, node } = repo(type, { 'big.txt': Array.from({ length: 1600 }, (_, i) => `line ${i} ${'v'.repeat(40)}\n`).join('') });
+    const limited = queue.enqueue(id, node, 'manual');
+    await queue.idle();
+    expect(queue.get(limited.id)).toMatchObject({ status: 'failed', error: expect.stringMatching(/32768|32 KiB/) });
+    setConfig({ ...PI_DEFAULTS, maxChunks: 1 });
+    const capped = queue.enqueue(id, node, 'manual');
+    await queue.idle();
+    expect(queue.get(capped.id)).toMatchObject({ status: 'failed', error: expect.stringContaining('超过 1 块') });
+    setConfig({ ...PI_DEFAULTS, largeHunks: 'fail' });
     const plain = queue.enqueue(id, node, 'manual');
     await queue.idle();
-    expect(queue.get(plain.id)).toMatchObject({ status: 'failed', error: expect.stringMatching(/超过 32 KiB/) });
+    expect(queue.get(plain.id)).toMatchObject({ status: 'failed', error: expect.stringMatching(/单个补丁段超过/) });
     expect(requests).toHaveLength(0);
 
-    setConfig({ ...PI_DEFAULTS, largeHunks: 'split' });
+    setConfig({ ...PI_DEFAULTS });
     reviews = { 1: { summary: 'first piece', issues: [] }, 2: { summary: 'second piece', issues: [] } };
     const split = queue.enqueue(id, node, 'manual');
     await queue.idle();
     expect(queue.get(split.id), queue.get(split.id).error).toMatchObject({ status: 'succeeded', piStats: { files: 2, turns: 2 } });
     expect(requests).toHaveLength(2);
+    expect(requests[0]).toContain('后一块开头');
+    expect(requests[1]).toContain('前一块末尾');
     expect(reports.get(split.id)!.summary).toContain('second piece');
   });
 

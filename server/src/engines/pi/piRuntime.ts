@@ -64,6 +64,9 @@ function buildUserPrompt(input: PiInput, numberedDiff: string): string {
     '<review-diff>',
     numberedDiff,
     '</review-diff>',
+    input.boundaryContext
+      ? `以下是相邻块的补丁原文，仅供理解上下文，不能作为本块问题的定位依据。\n<adjacent-diff>\n${input.boundaryContext}\n</adjacent-diff>`
+      : '',
     '分析完成后调用 submit_review 提交唯一结构化报告。',
   ].filter(Boolean).join('\n\n');
 }

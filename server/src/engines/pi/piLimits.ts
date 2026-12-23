@@ -3,18 +3,14 @@ import type { PiLimits } from './contracts.js';
 /** Context window assumed when the engine does not declare one. */
 export const DEFAULT_CONTEXT_WINDOW = 128_000;
 
-const MAX_CHUNK_BYTES = 32 * 1024;
+const MAX_CHUNK_BYTES = 128 * 1024;
 const MIN_CHUNK_BYTES = 2 * 1024;
 const MAX_MEMORY_CHARS = 20_000;
 const MAX_TOOL_CHARS = 14_000;
 const MIN_TOOL_CHARS = 3_000;
 const MAX_OUTPUT_TOKENS = 8_192;
 
-/**
- * Prompt budgets for a declared context window. The default window reproduces
- * the V1 limits exactly; smaller windows shrink each budget proportionally so
- * a local 4k–8k model still sees whole hunks instead of a silently truncated prompt.
- */
+/** Leave room for line numbers, tools, subsequent conversation and the report. */
 export function piLimitsFor(contextWindow: number): PiLimits {
   return {
     contextWindow,

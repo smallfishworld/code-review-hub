@@ -460,6 +460,8 @@ export interface PiConfig {
   contextWindow: number;
   unreviewable: 'fail' | 'skip';
   largeHunks: 'fail' | 'split';
+  maxChunks: number;
+  maxPatchKiB: number;
   maxTokensField: 'default' | 'max_tokens';
 }
 

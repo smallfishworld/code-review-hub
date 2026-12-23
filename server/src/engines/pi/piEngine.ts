@@ -65,6 +65,8 @@ export class PiEngine implements ReviewEngine {
       limits: this.limits,
       unreviewable: this.config.unreviewable,
       largeHunks: this.config.largeHunks,
+      maxChunks: this.config.maxChunks,
+      maxPatchKiB: this.config.maxPatchKiB,
     });
     return this.prepared;
   }
