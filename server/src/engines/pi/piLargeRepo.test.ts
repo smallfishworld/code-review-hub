@@ -31,8 +31,26 @@ interface MultiToolStep {
 
 const cleanups: Array<() => Promise<void> | void> = [];
 afterEach(async () => {
-  for (const fn of cleanups.splice(0)) await fn();
+  for (const fn of cleanups.splice(0).reverse()) await fn();
 });
+
+function rmDirSafe(dir: string): void {
+  rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+}
+
+function writeExecutableScript(dir: string, baseName: string, body: string): string {
+  if (process.platform === 'win32') {
+    const jsPath = join(dir, `${baseName}.cjs`);
+    const cmdPath = join(dir, `${baseName}.cmd`);
+    writeFileSync(jsPath, body, 'utf8');
+    writeFileSync(cmdPath, `@echo off\r\n"${process.execPath}" "${jsPath}" %*\r\n`, 'utf8');
+    return cmdPath;
+  }
+  const binPath = join(dir, baseName);
+  writeFileSync(binPath, `#!${process.execPath}\n${body}`, 'utf8');
+  chmodSync(binPath, 0o755);
+  return binPath;
+}
 
 async function startMultiToolServer(steps: MultiToolStep[]) {
   const bodies: Record<string, unknown>[] = [];
@@ -120,11 +138,11 @@ describe('Large-scale 200k repository fixes (P0/P1/P2 regression suite)', () => 
     const binDir = mkdtempSync(join(tmpdir(), 'crh-mcp-path-bin-'));
     const pidFile = join(binDir, 'mcp.pid');
     const mcpBinName = 'crh-test-mcp-server';
-    const mcpBinPath = join(binDir, mcpBinName);
-    writeFileSync(
-      mcpBinPath,
-      `#!${process.execPath}
-const fs = require('node:fs');
+    const mcpCommand = process.platform === 'win32' ? `${mcpBinName}.cmd` : mcpBinName;
+    writeExecutableScript(
+      binDir,
+      mcpBinName,
+      `const fs = require('node:fs');
 const readline = require('node:readline');
 fs.writeFileSync(${JSON.stringify(pidFile)}, String(process.pid), 'utf8');
 // Keep event loop alive so process persists until explicitly reaped.
@@ -153,16 +171,14 @@ rl.on('line', (line) => {
     }) + '\\n');
   }
 });
-`,
-      'utf8'
+`
     );
-    chmodSync(mcpBinPath, 0o755);
 
     const origPath = process.env.PATH;
     process.env.PATH = `${binDir}${delimiter}${origPath ?? ''}`;
     cleanups.push(() => {
       process.env.PATH = origPath;
-      rmSync(binDir, { recursive: true, force: true });
+      rmDirSafe(binDir);
     });
 
     const { diffIndex } = indexPiDiff(diff);
@@ -196,7 +212,7 @@ rl.on('line', (line) => {
           {
             name: 'custom-path-mcp',
             transport: 'stdio',
-            command: mcpBinName, // bare command name resolved via inherited PATH!
+            command: mcpCommand, // bare command name resolved via inherited PATH!
             args: [],
           },
         ],
@@ -428,7 +444,7 @@ rl.on('line', (line) => {
     const repo = mkdtempSync(join(tmpdir(), 'crh-pi-git-prefilter-'));
     cleanups.push(() => rmSync(repo, { recursive: true, force: true }));
 
-    execFileSync('git', ['init'], { cwd: repo, stdio: 'ignore' });
+    execFileSync('git', ['init', '-b', 'main'], { cwd: repo, stdio: 'ignore' });
     execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: repo, stdio: 'ignore' });
     execFileSync('git', ['config', 'user.name', 'Test'], { cwd: repo, stdio: 'ignore' });
 
@@ -772,11 +788,10 @@ rl.on('line', (line) => {
 
     // Mock pi binary that inspects settings.json in PI_CODING_AGENT_DIR, writes statePath (simulating
     // piCliExtension record_issue + coverage persistence), and emits a plain-text JSON fallback reply!
-    const mockPi = join(binDir, 'mock-pi');
-    writeFileSync(
-      mockPi,
-      `#!${process.execPath}
-const fs = require('node:fs');
+    const mockPi = writeExecutableScript(
+      binDir,
+      'mock-pi',
+      `const fs = require('node:fs');
 const path = require('node:path');
 const readline = require('node:readline');
 const agentDir = process.env.PI_CODING_AGENT_DIR;
@@ -829,10 +844,8 @@ rl.on('line', (line) => {
     setTimeout(() => process.exit(0), 30);
   }
 });
-`,
-      'utf8'
+`
     );
-    chmodSync(mockPi, 0o755);
 
     const reply = await runPiCliJob(
       {

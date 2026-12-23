@@ -12,12 +12,16 @@ import { runPiReview } from './piRuntime.js';
 
 const cleanups: Array<() => Promise<void> | void> = [];
 afterEach(async () => {
-  for (const fn of cleanups.splice(0)) await fn();
+  for (const fn of cleanups.splice(0).reverse()) await fn();
 });
+
+function rmDirSafe(dir: string): void {
+  rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+}
 
 function createStdioMcpScript(): string {
   const dir = mkdtempSync(join(tmpdir(), 'crh-mcp-stdio-'));
-  cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+  cleanups.push(() => rmDirSafe(dir));
   const scriptPath = join(dir, 'server.mjs');
   writeFileSync(
     scriptPath,
@@ -147,7 +151,7 @@ describe('Pi MCP bridge (stdio + http + allowlist + stats)', () => {
     cleanups.push(async () => {
       llmServer.closeAllConnections();
       await new Promise<void>((resolve) => llmServer.close(() => resolve()));
-      rmSync(ws, { recursive: true, force: true });
+      rmDirSafe(ws);
     });
 
     const res = await runPiReview({
@@ -170,7 +174,7 @@ describe('Pi MCP bridge (stdio + http + allowlist + stats)', () => {
 
   it('records allowlist_enforced=1 when engine enforces allowlist natively', () => {
     const dataDir = mkdtempSync(join(tmpdir(), 'crh-mcp-audit-'));
-    cleanups.push(() => rmSync(dataDir, { recursive: true, force: true }));
+    cleanups.push(() => rmDirSafe(dataDir));
     const db = openDatabase({ dataDir });
     cleanups.push(() => db.close());
 

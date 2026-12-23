@@ -16,12 +16,23 @@ import { buildPiCliModelsJson, probePiCli, runPiCliJob } from './piCliRunner.js'
 
 const cleanups: Array<() => void> = [];
 afterEach(() => {
-  for (const fn of cleanups.splice(0)) fn();
+  for (const fn of cleanups.splice(0).reverse()) fn();
 });
+
+function rmDirSafe(dir: string): void {
+  rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+}
 
 function createMockPiBinary(scriptBody: string): string {
   const dir = mkdtempSync(join(tmpdir(), 'crh-mock-pi-bin-'));
-  cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+  cleanups.push(() => rmDirSafe(dir));
+  if (process.platform === 'win32') {
+    const jsPath = join(dir, 'mock-pi.cjs');
+    const cmdPath = join(dir, 'mock-pi.cmd');
+    writeFileSync(jsPath, `${scriptBody}\n`, 'utf8');
+    writeFileSync(cmdPath, `@echo off\r\n"${process.execPath}" "${jsPath}" %*\r\n`, 'utf8');
+    return cmdPath;
+  }
   const binPath = join(dir, 'mock-pi');
   writeFileSync(binPath, `#!${process.execPath}\n${scriptBody}\n`, 'utf8');
   chmodSync(binPath, 0o755);
@@ -86,7 +97,7 @@ describe('Local pi-cli engine (Track 2, unbundled)', () => {
 
   it('runs a full RPC review with isolated PI_CODING_AGENT_DIR, follow-up nudge, and validated report', async () => {
     const workspace = mkdtempSync(join(tmpdir(), 'crh-pi-cli-ws-'));
-    cleanups.push(() => rmSync(workspace, { recursive: true, force: true }));
+    cleanups.push(() => rmDirSafe(workspace));
     writeFileSync(join(workspace, 'app.ts'), 'export const value = 42;\n');
     const diff = 'diff --git a/app.ts b/app.ts\n--- a/app.ts\n+++ b/app.ts\n@@ -1 +1 @@\n-export const value = 0;\n+export const value = 42;\n';
     const { diffIndex, files } = indexPiDiff(diff, { unreviewable: 'skip' });
@@ -189,7 +200,7 @@ describe('Local pi-cli engine (Track 2, unbundled)', () => {
 
   it('applies DB migration v23 for pi-cli engine kind and provider model capabilities', () => {
     const dataDir = mkdtempSync(join(tmpdir(), 'crh-db-v23-'));
-    cleanups.push(() => rmSync(dataDir, { recursive: true, force: true }));
+    cleanups.push(() => rmDirSafe(dataDir));
     const db = openDatabase({ dataDir });
     cleanups.push(() => db.close());
     const creds = new CredentialService(db, new SecretStore(dataDir));
