@@ -90,6 +90,45 @@ function input(apiBase: string, config: Partial<typeof PI_DEFAULTS> = {}, extra:
 }
 
 describe('Pi runtime conversation handling', () => {
+  it('nudges before the deadline and removes query tools on the final request', async () => {
+    const mock = await startMock([
+      ...Array.from({ length: 10 }, (_, i) => ({ tool: { name: 'search_code', args: { query: 'q' + i } } })),
+      { tool: { name: 'submit_review', args: submit } },
+    ]);
+    const result = await runPiReview(input(mock.apiBase, { maxTurns: 11 }), new AbortController().signal);
+    expect(result.stats.turns).toBe(11);
+    expect(JSON.stringify(mock.bodies[1])).toContain('还剩 10 轮');
+    expect(JSON.stringify(mock.bodies[6])).toContain('还剩 5 轮');
+    expect(mock.bodies[9].tools).toHaveLength(5);
+    expect(mock.bodies[10].tools).toEqual([expect.objectContaining({ function: expect.objectContaining({ name: 'submit_review' }) })]);
+  });
+
+  it('cuts off repeated lookups but allows the model to submit', async () => {
+    const mock = await startMock([
+      ...Array(3).fill({ tool: { name: 'get_diff', args: {} } }),
+      { tool: { name: 'submit_review', args: submit } },
+    ]);
+    const result = await runPiReview(input(mock.apiBase, { maxTurns: 200 }), new AbortController().signal);
+    expect(result.stats).toMatchObject({ turns: 4, repeated: 1 });
+    expect(mock.bodies[3].tools).toHaveLength(1);
+  });
+
+  it('does not spend the entire budget resubmitting invalid reports', async () => {
+    const mock = await startMock([{ tool: { name: 'submit_review', args: {
+      summary: 'bad', issues: [{ file: 'example.ts', startLine: 999, description: 'bad' }],
+    } } }]);
+    await expect(runPiReview(input(mock.apiBase, { maxTurns: 200 }), new AbortController().signal))
+      .rejects.toThrow(/连续 5 轮提交失败/);
+    expect(mock.bodies).toHaveLength(5);
+  });
+
+  it('checks reported token usage before another request', async () => {
+    const mock = await startMock([{ tool: { name: 'get_diff', args: {} }, usage: { prompt: 90, completion: 10 } }]);
+    await expect(runPiReview(input(mock.apiBase, { tokenBudget: 100 }), new AbortController().signal))
+      .rejects.toThrow(/Token 预算/);
+    expect(mock.bodies).toHaveLength(1);
+  });
+
   it('asks again when the model answers in plain text and accepts the later submission', async () => {
     const mock = await startMock([{ text: '看起来没有问题。' }, { tool: { name: 'submit_review', args: submit } }]);
     const result = await runPiReview(input(mock.apiBase), new AbortController().signal);

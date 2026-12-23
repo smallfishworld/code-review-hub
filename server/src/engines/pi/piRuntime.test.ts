@@ -118,7 +118,7 @@ describe('Pi runtime guardrails', () => {
     expect(requests[0].authorization).toBe('Bearer fixture-api-key');
     expect(requests[0].body).not.toHaveProperty('reasoning_effort');
     const toolNames = (requests[0].body.tools as Array<{ function: { name: string } }>).map((tool) => tool.function.name).sort();
-    expect(toolNames).toEqual(['get_diff', 'list_files', 'read_file', 'search_code', 'submit_review']);
+    expect(toolNames).toEqual(['submit_review']);
   });
 
   it('does not resolve an ambient environment API key', async () => {

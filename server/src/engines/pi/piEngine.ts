@@ -73,11 +73,20 @@ export class PiEngine implements ReviewEngine {
     if (!this.prepared || !this.provider || !this.limits) return { exitCode: -1, retryable: false, error: 'Pi 评审尚未准备' };
     try {
       const { workspacePath, chunks, skipped } = this.prepared;
+      const saveStats = this.db.prepare("UPDATE task SET pi_stats = ? WHERE id = ? AND status = 'running'");
       const reply = await runPiJob({
         workspacePath, chunks, skippedFiles: skipped, provider: this.provider, config: this.config, limits: this.limits,
         node: req.task.node, commitMessage: req.task.commitMessage,
         memory: this.config.useMemory ? req.requirementText : undefined,
-      }, this.deadline, ctx.onSpawn);
+      }, this.deadline, ctx.onSpawn, (stats) => {
+        try {
+          saveStats.run(JSON.stringify(stats), req.task.id);
+        } catch {
+          // A transient checkpoint failure must not escape the IPC event handler.
+          // The final snapshot is persisted separately.
+        }
+      });
+      if (!reply.ok && reply.stats) saveStats.run(JSON.stringify(reply.stats), req.task.id);
       ctx.signal?.throwIfAborted();
       if (this.deadline?.aborted) return { exitCode: -1, retryable: false, error: 'Pi 评审超时' };
       if (!reply.ok) return { exitCode: -1, error: reply.error, retryable: reply.retryable, failure: reply.failure };

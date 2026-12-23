@@ -184,6 +184,7 @@ const ROUTE_RULES: RouteRule[] = [
 
   // --- Engines ---
   { method: 'GET', pattern: /^\/api\/engines$/, access: 'authenticated' },
+  { method: 'GET', pattern: /^\/api\/engines\/[^/]+\/pi-usage$/, access: 'engine:edit' },
   { method: 'GET', pattern: /^\/api\/engines\/[^/]+\/capabilities$/, access: 'authenticated' },
   { method: 'POST', pattern: /^\/api\/engines$/, access: 'engine:edit' },
   { method: 'PUT', pattern: /^\/api\/engines\/[^/]+$/, access: 'engine:edit' },

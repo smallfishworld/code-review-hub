@@ -1832,6 +1832,33 @@
   }
 
   /* ----------------------------------------------------------- stat tiles */
+  .pi-usage {
+    margin-block-start: 22px;
+    padding-block-start: 18px;
+    border-block-start: 1px solid var(--border);
+  }
+
+  .pi-usage .actions {
+    margin-block-end: 14px;
+  }
+
+  .pi-usage select {
+    width: auto;
+    max-width: 100%;
+    min-width: 0;
+  }
+
+  .pi-usage .stat-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  @container (max-width: 620px) {
+    .pi-usage .stat-grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+
   .stat-grid {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));

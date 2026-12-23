@@ -94,7 +94,10 @@ function makeInput(protocol: 'anthropic' | 'openai-responses', workspacePath: st
 
 async function assertProtocol(protocol: 'anthropic' | 'openai-responses'): Promise<void> {
   const { apiBase, requests, workspace } = await startProvider(protocol);
-  const result = await runPiReview(makeInput(protocol, workspace, apiBase), new AbortController().signal);
+  const input = makeInput(protocol, workspace, apiBase);
+  input.config.maxTurns = 2;
+  const result = await runPiReview(input, new AbortController().signal);
+  expect(requests[1].body.tools).toEqual([expect.objectContaining({ name: 'submit_review' })]);
   expect(result.report).toEqual({ summary: 'ok', issues: [] });
   expect(requests).toHaveLength(2);
   expect(requests.map(({ url }) => url)).toEqual(protocol === 'anthropic'

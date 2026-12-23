@@ -1,3 +1,4 @@
+import { PiUsagePanel } from './PiUsagePanel';
 import { TableWindow } from '../components/TableWindow';
 import { Fragment, useState } from 'react';
 import { api, type Engine, type OcrConfig, type PiConfig, type Provider } from '../api/client';
@@ -10,8 +11,9 @@ const KIND_VALUES = ['ocr', 'pi', 'claude-code', 'codex', 'custom-http', 'custom
 const DEFAULT_PI: PiConfig = {
   language: '简体中文',
   thinkingLevel: 'medium',
-  maxTurns: 20,
-  timeoutSec: 900,
+  maxTurns: 200,
+  tokenBudget: 0,
+  timeoutSec: 3600,
   useMemory: true,
   instructions: '',
   reasoning: 'auto',
@@ -214,7 +216,7 @@ export function EnginesPage() {
                     <input
                       type="number"
                       min={1}
-                      max={100}
+                      max={1000}
                       value={config.maxTurns}
                       onChange={(e) => setConfig({ ...config, maxTurns: Number(e.target.value) })}
                     />
@@ -291,7 +293,13 @@ export function EnginesPage() {
                       <option value="max_tokens">{t('engines.pi.maxTokensLegacy')}</option>
                     </select>
                   </label>
+                  <label>
+                    {t('engines.pi.tokenBudget')}
+                    <input type="number" min={0} value={config.tokenBudget}
+                      onChange={(e) => setConfig({ ...config, tokenBudget: Number(e.target.value) })} />
+                  </label>
                 </div>
+                <p className="muted small">{t('engines.pi.budgetHint')}</p>
                 <p className="muted small">{t('engines.pi.localHint')}</p>
                 <label className="checkbox">
                   <input
@@ -487,6 +495,9 @@ export function EnginesPage() {
                 </tbody>
               </table>
             </TableWindow>
+          )}
+          {hasPiEngine && (
+            <PiUsagePanel engines={engines.data!.filter((eng) => eng.kind === 'pi')} />
           )}
         </section>
       </div>

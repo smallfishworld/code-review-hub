@@ -6,8 +6,9 @@ export const MAX_CHUNKS = 100;
 export const PI_DEFAULTS: Readonly<PiConfig> = {
   language: '简体中文',
   thinkingLevel: 'medium',
-  maxTurns: 20,
-  timeoutSec: 900,
+  maxTurns: 200,
+  tokenBudget: 0,
+  timeoutSec: 3600,
   useMemory: true,
   instructions: '',
   // Added after V1. Stored configs lack these keys and take the V1 behaviour.
@@ -31,8 +32,11 @@ export function parsePiConfig(input: unknown): PiConfig {
   if (!['off', 'low', 'medium', 'high'].includes(config.thinkingLevel)) {
     throw new Error('无效的推理强度');
   }
-  if (!Number.isInteger(config.maxTurns) || config.maxTurns < 1 || config.maxTurns > 100) {
-    throw new Error('Agent 最大轮数须为 1 到 100 的整数');
+  if (!Number.isInteger(config.maxTurns) || config.maxTurns < 1 || config.maxTurns > 1000) {
+    throw new Error('Agent 最大轮数须为 1 到 1000 的整数');
+  }
+  if (!Number.isSafeInteger(config.tokenBudget) || config.tokenBudget < 0) {
+    throw new Error('Token 预算须为非负安全整数');
   }
   if (!Number.isInteger(config.timeoutSec) || config.timeoutSec < 30 || config.timeoutSec > 7200) {
     throw new Error('超时时间须为 30 到 7200 秒的整数');

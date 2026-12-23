@@ -6,6 +6,7 @@ export interface PiConfig {
   language: string;
   thinkingLevel: 'off' | 'low' | 'medium' | 'high';
   maxTurns: number;
+  tokenBudget: number;
   timeoutSec: number;
   useMemory: boolean;
   instructions: string;
@@ -57,6 +58,14 @@ export interface PiStats {
   inputTokens: number;
   outputTokens: number;
   files: number;
+  maxTurns?: number;
+  modelLabel?: string;
+  chunks?: number;
+  chunk?: number;
+  rejected?: number;
+  repeated?: number;
+  exhausted?: boolean;
+  toolCounts?: Record<string, number>;
 }
 
 export interface PiResult {
@@ -70,4 +79,4 @@ export interface PiJob extends Omit<PiInput, keyof PiChunk> {
   chunks: PiChunk[];
 }
 
-export type PiReply = { ok: true; result: PiResult } | { ok: false; error: string; retryable: boolean; failure?: ReviewFailure };
+export type PiReply = { ok: true; result: PiResult } | { ok: false; stats?: PiStats; error: string; retryable: boolean; failure?: ReviewFailure };

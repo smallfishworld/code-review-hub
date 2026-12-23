@@ -17,6 +17,7 @@ describe('Pi engine config', () => {
   });
 
   it.each([
+    ['maxTurns', 1001], ['tokenBudget', -1], ['tokenBudget', 2.5],
     ['reasoning', 'yes'], ['reasoning', true], ['contextWindow', 2047], ['contextWindow', 2_000_001],
     ['contextWindow', 8192.5], ['unreviewable', 'ignore'], ['largeHunks', 'truncate'], ['maxTokensField', 'max_completion_tokens'],
   ])('rejects an invalid %s value %j', (key, value) => {

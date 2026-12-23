@@ -551,10 +551,24 @@ function TaskDetail({ taskId }: { taskId: number }) {
             {(['turns', 'toolCalls', 'inputTokens', 'outputTokens', 'files'] as const).map((key) => (
               <div className="stat" key={key}>
                 <span className="stat-label">{t(`tasks.detail.pi.${key}`)}</span>
-                <span className="stat-value">{item.piStats![key].toLocaleString()}</span>
+                <span className="stat-value">
+                  {item.piStats![key].toLocaleString()}
+                  {key === 'turns' && item.piStats!.maxTurns ? ` / ${item.piStats!.maxTurns}` : ''}
+                </span>
               </div>
             ))}
           </div>
+          {item.piStats.maxTurns && (
+            <div className="actions small">
+              <strong>{item.piStats.modelLabel}</strong>
+              <span>{t('piUsage.chunk')} {item.piStats.chunk} / {item.piStats.chunks}</span>
+              <span>{t('piUsage.rejected')} {item.piStats.rejected}</span>
+              <span>{t('piUsage.repeated')} {item.piStats.repeated}</span>
+              {Object.entries(item.piStats.toolCounts ?? {}).map(([tool, count]) => (
+                <span className="tag" key={tool}>{tool} × {count}</span>
+              ))}
+            </div>
+          )}
         </section>
       )}
 

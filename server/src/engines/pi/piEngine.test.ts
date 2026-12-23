@@ -257,6 +257,7 @@ describe('Pi engine through the hub', () => {
     expect(requests[0]).toContain('+1:hello');
     expect(requests[0]).not.toContain('unique-only-in-file');
     expect(requests[1]).toContain('1: unique-only-in-file');
+    expect(JSON.parse(requests[1]).tools).toHaveLength(1);
   });
 
   it.each(['429', 'quota'] as const)('carries %s metadata through the real Pi worker', async (failure) => {
@@ -351,9 +352,52 @@ describe('Pi engine through the hub', () => {
       stats: { turns: 2, files: 1, toolCalls: 2 },
     } });
     expect(requests).toHaveLength(2);
+    job.config.tokenBudget = 50;
+    const stopped = await runPiJob(job, undefined, () => {});
+    expect(stopped).toMatchObject({ ok: false, error: expect.stringContaining('Token 预算'), stats: { turns: 1 } });
+    expect(requests).toHaveLength(3);
+    requests = [];
     job.config.maxTurns = 1;
     expect(await runPiJob(job, undefined, () => {})).toMatchObject({ ok: false, retryable: false });
-    expect(requests).toHaveLength(2);
+    expect(requests).toHaveLength(0);
+  });
+
+  it('retains failed turn statistics and aggregates by model without exposing arguments', async () => {
+    const { id, node } = repo('git');
+    setConfig({ maxTurns: 2 });
+    toolSteps = [
+      { name: 'get_diff', args: {} },
+      { name: 'submit_review', args: { summary: 'private evidence', issues: [{ file: 'wrong', description: 'bad' }] } },
+    ];
+    const task = queue.enqueue(id, node, 'manual');
+    await queue.idle();
+    const failed = queue.get(task.id);
+    expect(failed).toMatchObject({ status: 'failed', piStats: {
+      exhausted: true, turns: 2, maxTurns: 2, rejected: 1, toolCounts: { get_diff: 1, submit_review: 1 },
+    } });
+    expect(JSON.stringify(failed.piStats)).not.toContain('private evidence');
+    expect(reports.get(task.id)).toBeNull();
+    const url = '/api/engines/' + engine + '/pi-usage';
+    expect(requiredAccessFor('GET', url)).toBe('engine:edit');
+    expect((await app.inject(url + '?days=1')).statusCode).toBe(400);
+    const result = await app.inject(url);
+    expect(result.json()).toMatchObject({
+      total: { succeeded: 0, failed: 1, min: null, max: null, exhausted: 1, rejected: 1, turns: 2 },
+      models: [{ label: 'local · fixture', inputTokens: 80, outputTokens: 20 }],
+    });
+    expect(result.body).not.toContain(key);
+    expect(result.body).not.toContain('private evidence');
+
+    const add = db.prepare(`INSERT INTO task(repo_id, node, engine_id, provider_label, status, trigger, pi_stats, finished_at)
+      VALUES (?, ?, ?, ?, 'succeeded', 'manual', ?, strftime('%Y-%m-%dT%H:%M:%fZ','now',?))`);
+    for (let n = 1; n <= 21; n++) {
+      add.run(id, String(n), engine, 'old model', JSON.stringify({ turns: n }), n === 21 ? '-9 days' : '-1 day');
+    }
+    expect((await app.inject(url + '?days=7')).json()).toMatchObject({
+      total: { succeeded: 20, failed: 1, min: 1, max: 20, avg: 10.5, p95: 19, turns: 212 },
+      models: [expect.objectContaining({ failed: 1 }), expect.objectContaining({ label: 'old model', succeeded: 20 })],
+    });
+    expect((await app.inject(url)).json().total.succeeded).toBe(21);
   });
 
   const setConfig = (config: object) =>

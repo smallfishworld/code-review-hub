@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import type { TaskSpawnHandler } from '../../tasks/taskQueue.js';
 import type { EngineProbe } from '../types.js';
-import type { PiJob, PiReply } from './contracts.js';
+import type { PiJob, PiReply, PiStats } from './contracts.js';
 
 const fromSource = import.meta.url.endsWith('.ts');
 const workerPath = fileURLToPath(new URL(fromSource ? './piWorker.ts' : './piWorker.js', import.meta.url));
@@ -34,7 +34,7 @@ function workerEnv(home: string): NodeJS.ProcessEnv {
 }
 
 /** Isolate the agent from the service and await process exit before releasing the slot. */
-export async function runPiJob(job: PiJob, signal: AbortSignal | undefined, onSpawn: TaskSpawnHandler): Promise<PiReply> {
+export async function runPiJob(job: PiJob, signal: AbortSignal | undefined, onSpawn: TaskSpawnHandler, onProgress?: (stats: PiStats) => void): Promise<PiReply> {
   signal?.throwIfAborted();
   const home = mkdtempSync(join(tmpdir(), 'crh-pi-'));
   try {
@@ -61,8 +61,10 @@ export async function runPiJob(job: PiJob, signal: AbortSignal | undefined, onSp
         child.kill('SIGKILL');
         reject(new Error('无法启动 Pi 评审进程', { cause: err }));
       });
-      child.once('message', (message: PiReply) => {
-        if (!response) response = message;
+      child.on('message', (message: PiReply | { progress: PiStats }) => {
+        if (response) return;
+        if ('progress' in message) onProgress?.(message.progress);
+        else response = message;
       });
       child.once('exit', (code, cause) => {
         cleanup();
