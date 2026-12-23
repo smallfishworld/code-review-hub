@@ -1,0 +1,20 @@
+name: Dispatch Code Review Hub v0.2.10
+on:
+  push:
+    branches: ["release/dispatch-v0.2.10"]
+permissions:
+  contents: read
+  actions: write
+jobs:
+  dispatch:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 3
+    steps:
+      - name: Verify the merged revision and start the existing release workflow
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -eu
+          test "$(gh api repos/$GH_REPO/commits/main --jq .sha)" = "ac57990dbd43e578920d1ce5921becb6fa98dd88"
+          gh workflow run release.yml --repo "$GH_REPO" --ref main -f tag=v0.2.10 -f prerelease=false -f draft=false
