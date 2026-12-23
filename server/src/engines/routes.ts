@@ -5,6 +5,7 @@ import { resolveProvider } from '../providers/ocrProviderConfig.js';
 import { parseOcrConfig } from './ocrConfig.js';
 import { parsePiConfig } from './pi/piConfig.js';
 import type { PiConfig } from './pi/contracts.js';
+import { piUsage } from './pi/piUsage.js';
 import { testPiProvider } from './pi/piEngine.js';
 import {
   bootstrapEngines,
@@ -77,6 +78,15 @@ export function buildEngineRoutes(
         unknown
       >[];
       return rows.map((r) => dto(rowToEngine(r)));
+    });
+
+    app.get('/api/engines/:id/pi-usage', async (req, reply) => {
+      const { id } = req.params as { id: string };
+      const { days = '30' } = req.query as { days?: string };
+      if (!['7', '30', '90'].includes(days)) return reply.code(400).send({ message: '统计范围须为 7、30 或 90 天' });
+      const row = getEngineRow(db, Number(id));
+      if (!row || row.kind !== 'pi') return reply.code(404).send({ message: 'Pi 引擎不存在' });
+      return piUsage(db, row.id, Number(days));
     });
 
     app.post('/api/engines', async (req, reply) => {

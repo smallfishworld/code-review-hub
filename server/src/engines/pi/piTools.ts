@@ -7,7 +7,6 @@ import type { PiLimits } from './contracts.js';
 import { parseChunk, resolveAnchorLine, type FileAnchors } from './piAnchors.js';
 import { DEFAULT_CONTEXT_WINDOW, piLimitsFor } from './piLimits.js';
 import { DENIED_DIRS, reportPath } from './piPaths.js';
-import { MAX_CHUNKS } from './piConfig.js';
 
 export { reportPath } from './piPaths.js';
 
@@ -47,11 +46,11 @@ export function validatePiReport(
 ): NormalizedReport {
   if (!record(value)) throw new Error('submit_review requires a report object');
   const summary = typeof value.summary === 'string' ? value.summary.trim() : '';
-  // A stored report is the union of up to 100 validated patch reports.
-  const parts = changedFiles === undefined ? MAX_CHUNKS : 1;
-  if (!summary || summary.length > parts * (MAX_SUMMARY + 1) - 1) throw new Error('Review summary is missing or too long');
-  if (!Array.isArray(value.issues) || value.issues.length > parts * MAX_ISSUES) {
-    throw new Error(`Review issues must be an array with at most ${parts * MAX_ISSUES} entries`);
+  // The merged report can contain any number of already validated chunks.
+  if (!summary || (changedFiles && summary.length > MAX_SUMMARY)) throw new Error('Review summary is missing or too long');
+  if (!Array.isArray(value.issues)) throw new Error('Review issues must be an array');
+  if (changedFiles && value.issues.length > MAX_ISSUES) {
+    throw new Error(`Review issues must be an array with at most ${MAX_ISSUES} entries`);
   }
 
   let allowedFiles: Set<string> | undefined;

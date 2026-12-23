@@ -294,7 +294,7 @@ Example (Markdown webhook):
 3. Select Pi for a repository or override it in a monitor rule. Reverting to OCR or inheritance affects future tasks. Queued tasks retain their engine.
 4. Check the task details for turns, tool calls, token usage, changed files and findings.
 
-A dedicated Node process sends the patch, enabled project memory and requested source context to the selected provider. It can inspect the patch, read files, search code, list files and submit a report. It does not load shell tools, MCP or user extensions. The default budget is 20 turns and 900 seconds for the entire task. Git merges use the first parent. Ranges are expanded into single revisions. Patches are split at file and hunk boundaries into up to 100 chunks that share the budget; chunks shrink with the context window and are at most 32 KiB. The model sees a numbered patch. Findings on existing files must point to an added or context line in the chunk. Findings on entirely deleted files may omit line numbers. Any invalid entry sends the entire submission back for correction while turns remain. Findings that share a location and description are merged. A model that answers in plain text is asked once more to submit. Failed tasks never publish a partial report.
+A dedicated Node process sends the patch, enabled project memory and requested source context to the selected provider. It can inspect the patch, read files, search code, list files and submit a report. It does not load shell tools, MCP or user extensions. New engines default to 500 turns and 3600 seconds per attempt. Existing explicit settings are preserved. Git merges use the first parent. Ranges are expanded into single revisions. All patch chunks share the turn, time and token budgets. The model sees a numbered patch. Findings on existing files must point to an added or context line in the chunk. Findings on entirely deleted files may omit line numbers. Any invalid entry sends the entire submission back for correction while turns remain. Findings that share a location and description are merged. A model that answers in plain text is asked once more to submit. Failed tasks never publish a partial report.
 
 #### Using a local model (Ollama and similar)
 
@@ -303,9 +303,26 @@ Pi can talk to a model service on the local machine or the intranet. In **LLM Pr
 - **Context window (tokens)**: the number of tokens the model really accepts, for example 8192. Patch chunks, injected memory, tool output and the length of one response all shrink with it, and reasoning and answers share the estimated room left after the prompt, tool definitions and conversation history. Pi stops before sending a request if there is too little room. The default of 128000 is sized for cloud models; a small model on the default overflows on its first request.
 - **Model thinking**: automatic detection only knows common model families, so a custom name such as `qwen3:4b` has to be declared. Thinking parameters follow the thinking level only once the model is declared supported (`off` turns thinking off); whether the service honors them is up to the service, and **Test tool call** shows it. Choose not supported when the model rejects these parameters.
 - **Output length limit parameter**: the OpenAI-compatible endpoint of Ollama only honors `max_tokens`, so choose it there. If a service ignores the limit, Pi stops when the estimated text, reasoning and tool arguments together exceed twice the output limit sent for that turn.
-- **Binary or protected files** and **hunks larger than one chunk**: both fail the task by default. Skipping a file lists it in the summary and excludes it from reads, searches and directory listings. When splitting hunks by line, file and hunk headers count toward the byte limit.
+- **Binary or protected files** fail the review by default. Skipping a file lists it in the summary and excludes it from reads, searches and directory listings.
 
-A small window produces more chunks, so the default of 20 turns may not be enough; the task then says to raise the turn limit or to split the commit.
+#### Pi patch splitting
+
+Pi keeps whole files and hunks together where possible. New engines split oversized hunks automatically. In the last 40% of available space, Pi prefers top-level closing braces, nested block ends and blank lines, then falls back to complete lines. Each side can include up to six neighboring lines (at most 1 KiB) as reference only. Each change belongs to one chunk, and findings are validated against that chunk alone.
+
+- Existing engines retain their saved policy. To enable splitting, edit the Pi engine and change **Hunks larger than one chunk** from **Fail the review** to **Split at block or line boundaries**. The turn limit is independent.
+- Set chunk size in KiB or use zero to allocate half the numeric context window in bytes with a 2 KiB minimum. The default 128000-token window allows 62.5 KiB. Headers count toward this limit. A line that cannot fit with its headers fails explicitly without truncation.
+- **Patch limit** defaults to 3200 KiB and applies during both Git and SVN collection. **Maximum chunks** defaults to 100. Exceeding either configured limit stops the entire review without publishing a partial report.
+- Pi accepts safe integers without fixed application ceilings for turns, timeout, context window, patch size, chunk count and chunk size. Consider memory, actual model capacity and cost. An oversized manual chunk may leave no room for a completion.
+
+A small window produces more chunks. Pi reserves one turn per remaining chunk. Increase the limit or split the commit if the budget cannot cover them all.
+
+#### Tuning Pi reviews
+
+In Review Engines, filter Pi model usage by engine, model and the last 7, 30 or 90 days. The latest 5,000 recorded successes and failures count once per task, using the last attempt. Probes, cancelled tasks and tasks with no completed turns are excluded. Earlier failures without usage data cannot be reconstructed. Task details show progress, tool counts, rejected submissions and repeat blocks without storing prompts, code or arguments in the metrics.
+
+- Min, mean, P95 and max turns cover successful tasks only. At least 95% of successes finish within P95 turns. Exhaustion includes failed chunks that ran out of their allocation even if other chunks still have reserved turns. With 20 or more successes and no exhaustion, the panel suggests 25% headroom above P95. Changes require manual review and saving.
+- Pi nudges the model with 10 and 5 turns remaining and offers only `submit_review` on the final turn. A third consecutive identical query is blocked and leaves up to three submission turns. Five consecutive turns with rejected submissions stop the review. There is no minimum turn count.
+- The token budget defaults to zero (unlimited). Reported input and output usage is checked between turns across all chunks, resetting on retry. The last call can overshoot and providers that omit usage cannot be capped this way.
 
 ### 6.2 MCP Servers
 

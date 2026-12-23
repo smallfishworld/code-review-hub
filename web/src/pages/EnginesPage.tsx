@@ -1,3 +1,4 @@
+import { PiUsagePanel } from './PiUsagePanel';
 import { TableWindow } from '../components/TableWindow';
 import { Fragment, useState } from 'react';
 import { api, type Engine, type OcrConfig, type PiConfig, type Provider } from '../api/client';
@@ -10,14 +11,18 @@ const KIND_VALUES = ['ocr', 'pi', 'claude-code', 'codex', 'custom-http', 'custom
 const DEFAULT_PI: PiConfig = {
   language: '简体中文',
   thinkingLevel: 'medium',
-  maxTurns: 20,
-  timeoutSec: 900,
+  maxTurns: 500,
+  tokenBudget: 0,
+  timeoutSec: 3600,
   useMemory: true,
   instructions: '',
   reasoning: 'auto',
   contextWindow: 128000,
   unreviewable: 'fail',
-  largeHunks: 'fail',
+  largeHunks: 'split',
+  maxChunks: 100,
+  maxPatchKiB: 3200,
+  chunkKiB: 0,
   maxTokensField: 'default',
 };
 const DEFAULT_OCR: OcrConfig = { concurrency: 8, llmMaxConcurrency: 4 };
@@ -189,7 +194,6 @@ export function EnginesPage() {
                   <label>
                     {t('engines.pi.language')}
                     <input
-                      maxLength={40}
                       value={config.language}
                       onChange={(e) => setConfig({ ...config, language: e.target.value })}
                       required
@@ -214,7 +218,6 @@ export function EnginesPage() {
                     <input
                       type="number"
                       min={1}
-                      max={100}
                       value={config.maxTurns}
                       onChange={(e) => setConfig({ ...config, maxTurns: Number(e.target.value) })}
                     />
@@ -224,7 +227,6 @@ export function EnginesPage() {
                     <input
                       type="number"
                       min={30}
-                      max={7200}
                       value={config.timeoutSec}
                       onChange={(e) => setConfig({ ...config, timeoutSec: Number(e.target.value) })}
                     />
@@ -249,8 +251,6 @@ export function EnginesPage() {
                     <input
                       type="number"
                       min={2048}
-                      max={2000000}
-                      step={256}
                       value={config.contextWindow}
                       onChange={(e) => setConfig({ ...config, contextWindow: Number(e.target.value) })}
                     />
@@ -280,6 +280,16 @@ export function EnginesPage() {
                     </select>
                   </label>
                   <label>
+                    {t('engines.pi.maxChunks')}
+                    <input type="number" min={1} required value={config.maxChunks}
+                      onChange={(e) => setConfig({ ...config, maxChunks: Number(e.target.value) })} />
+                  </label>
+                  <label>
+                    {t('engines.pi.maxPatchKiB')}
+                    <input type="number" min={1} required value={config.maxPatchKiB}
+                      onChange={(e) => setConfig({ ...config, maxPatchKiB: Number(e.target.value) })} />
+                  </label>
+                  <label>
                     {t('engines.pi.maxTokensField')}
                     <select
                       value={config.maxTokensField}
@@ -291,7 +301,22 @@ export function EnginesPage() {
                       <option value="max_tokens">{t('engines.pi.maxTokensLegacy')}</option>
                     </select>
                   </label>
+                  <label>
+                    {t('engines.pi.tokenBudget')}
+                    <input type="number" min={0} value={config.tokenBudget}
+                      onChange={(e) => setConfig({ ...config, tokenBudget: Number(e.target.value) })} />
+                  </label>
                 </div>
+                <label>
+                  {t('engines.pi.chunkKiB')}
+                  <input type="number" min={0} required value={config.chunkKiB}
+                    onChange={(e) => setConfig({ ...config, chunkKiB: Number(e.target.value) })} />
+                </label>
+                <p className="muted small">{t('engines.pi.chunkHint', {
+                  size: config.chunkKiB || Number((Math.max(2048, Math.floor(config.contextWindow / 2)) / 1024).toFixed(2)),
+                  count: Math.min(config.maxTurns, config.maxChunks),
+                })}</p>
+                <p className="muted small">{t('engines.pi.budgetHint')}</p>
                 <p className="muted small">{t('engines.pi.localHint')}</p>
                 <label className="checkbox">
                   <input
@@ -304,7 +329,6 @@ export function EnginesPage() {
                 <label>
                   {t('engines.pi.instructions')}
                   <textarea
-                    maxLength={8000}
                     rows={5}
                     value={config.instructions}
                     onChange={(e) => setConfig({ ...config, instructions: e.target.value })}
@@ -487,6 +511,9 @@ export function EnginesPage() {
                 </tbody>
               </table>
             </TableWindow>
+          )}
+          {hasPiEngine && (
+            <PiUsagePanel engines={engines.data!.filter((eng) => eng.kind === 'pi')} />
           )}
         </section>
       </div>

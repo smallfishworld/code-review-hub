@@ -5,6 +5,8 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { PrepareContext } from '../types.js';
+import { parseChunk } from './piAnchors.js';
+import { validatePiReport } from './piTools.js';
 import { PiDiffError, preparePiReview, splitPiDiff } from './piDiff.js';
 
 const roots: string[] = [];
@@ -65,7 +67,7 @@ describe('Pi diff collection', () => {
   it('repeats the header across chunks without losing hunks or corrupting UTF-8', () => {
     const header = 'diff --git a/file b/file\n--- a/file\n+++ b/file\n';
     const hunks = [1, 2, 3].map((n) => `@@ -${n} +${n} @@\n-a\n+${'中'.repeat(7000)}\n`);
-    const { chunks } = splitPiDiff(header + hunks.join(''));
+    const { chunks } = splitPiDiff(header + hunks.join(''), { chunkBytes: 32 * 1024 });
     expect(chunks).toEqual(hunks.map((hunk) => ({ diff: header + hunk, changedFiles: ['file'] })));
     expect(chunks.every((chunk) => Buffer.byteLength(chunk.diff) <= 32 * 1024)).toBe(true);
   });
@@ -111,10 +113,57 @@ describe('Pi diff policies', () => {
   const header = 'diff --git a/big.txt b/big.txt\n--- a/big.txt\n+++ b/big.txt\n';
   const hunkHeaders = (diff: string) => diff.split('\n').filter((line) => line.startsWith('@@ '));
 
+  it('cuts at a function boundary, retaining adjacent evidence without granting extra report anchors', () => {
+    const start = ['+int first(void) {', ...Array.from({ length: 60 }, (_, i) => `+  value += ${i}; // item`), '+  return value;', '+}'];
+    const next = ['+int second(void) {', ...Array.from({ length: 40 }, (_, i) => `+  other += ${i}; // item`), '+  return other;', '+}'];
+    const lines = start.concat(next);
+    const { chunks } = splitPiDiff(header + `@@ -0,0 +1,${lines.length} @@\n` + lines.join('\n') + '\n', { chunkBytes: 2048 });
+    expect(chunks).toHaveLength(2);
+    expect(chunks[0].diff.endsWith(start.join('\n') + '\n')).toBe(true);
+    expect(chunks[1].diff.endsWith(next.join('\n') + '\n')).toBe(true);
+    expect(chunks[0].boundaryContext).toContain('+int second(void)');
+    expect(chunks[1].boundaryContext).toContain('+  return value;');
+    const anchors = parseChunk(chunks[0].diff).files;
+    const issue = { file: 'big.txt', startLine: start.length + 1, description: 'belongs to second piece' };
+    const report = { summary: 'test', issues: [issue] };
+    expect(() => validatePiReport(report, ['big.txt'], { anchors, deleted: new Set() })).toThrow(/outside the reviewed patch/);
+    expect(validatePiReport(report, ['big.txt'], { anchors: parseChunk(chunks[1].diff).files, deleted: new Set() }).issues).toHaveLength(1);
+  });
+
+  it('handles 32–62 KiB without splitting by default and respects file and patch caps independently', () => {
+    const data = header + '@@ -0,0 +1,800 @@\n' + '+一二三四五六七八九十 一二三四五六七八九十\n'.repeat(800);
+    expect(Buffer.byteLength(data)).toBeGreaterThan(32768);
+    expect(splitPiDiff(data).chunks.map((part) => part.diff)).toEqual([data]);
+    expect(() => splitPiDiff(data, { maxPatchKiB: 48 })).toThrow(/48 KiB/);
+    const pieces = splitPiDiff(data, { maxPatchKiB: 50, chunkBytes: 32768, maxChunks: 2 }).chunks;
+    expect(pieces).toHaveLength(2);
+    expect(() => splitPiDiff(data, { chunkBytes: 32768, maxChunks: 1 })).toThrow(/超过 1 块/);
+    for (const part of pieces) expect(Buffer.byteLength(part.diff)).toBeLessThanOrEqual(32768);
+  });
+
+  it('honors raised limits above the original 100 chunks and 3200 KiB', () => {
+    const file = header + '@@ -0,0 +1,101 @@\n' + ('+' + 'a'.repeat(1800) + '\n').repeat(101);
+    expect(() => splitPiDiff(file, { chunkBytes: 2048 })).toThrow(/超过 100 块/);
+    expect(splitPiDiff(file, { chunkBytes: 2048, maxChunks: 101 }).chunks).toHaveLength(101);
+    const diff = header + '@@ -0,0 +1,3400 @@\n' + ('+' + 'a'.repeat(1000) + '\n').repeat(3400);
+    expect(() => splitPiDiff(diff)).toThrow(/3200 KiB/);
+    const { chunks } = splitPiDiff(diff, { maxPatchKiB: 4096 });
+    expect(chunks.flatMap((piece) => piece.diff.match(/^\+a/gm) ?? [])).toHaveLength(3400);
+  });
+
+  it('never copies protected paths or content into boundary excerpts', () => {
+    const data = header + '@@ -0,0 +1,300 @@\n' + '+int size = 100;\n'.repeat(300);
+    const secret = 'diff --git a/.env b/.env\n--- a/.env\n+++ b/.env\n@@ -0,0 +1 @@\n+PRIVATE_SENTINEL\n';
+    const { chunks, skipped } = splitPiDiff(data + secret, { unreviewable: 'skip', chunkBytes: 2048 });
+    expect(skipped).toEqual(['.env']);
+    expect(chunks.length).toBeGreaterThan(1);
+    expect(JSON.stringify(chunks)).not.toMatch(/PRIVATE_SENTINEL|\.env/);
+  });
+
   it('splits an oversized hunk by lines without losing a line or a line number', () => {
     const added = Array.from({ length: 600 }, (_, i) => `+line ${i} value`);
     const whole = `${header}@@ -0,0 +1,600 @@\n${added.join('\n')}\n`;
-    expect(() => splitPiDiff(whole, { chunkBytes: 4096 })).toThrow(/单个补丁段超过 4 KiB/);
+    expect(() => splitPiDiff(whole, { chunkBytes: 4096, largeHunks: 'fail' })).toThrow(/单个补丁段超过 4 KiB/);
     const { chunks } = splitPiDiff(whole, { chunkBytes: 4096, largeHunks: 'split' });
     expect(chunks.length).toBeGreaterThan(2);
     for (const chunk of chunks) expect(Buffer.byteLength(chunk.diff)).toBeLessThanOrEqual(4096);

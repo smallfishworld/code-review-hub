@@ -1,8 +1,9 @@
+import { MAX_DELAY_MS, startPiTimer } from './piTimer.js';
 import { Agent } from '@earendil-works/pi-agent-core';
 import type { AgentEvent, StreamFn } from '@earendil-works/pi-agent-core';
 import type { AssistantMessage } from '@earendil-works/pi-ai';
 import type { NormalizedReport } from '../types.js';
-import type { PiInput, PiResult, PiStats } from './contracts.js';
+import type { PiInput, PiJob, PiResult, PiStats } from './contracts.js';
 import { parseChunk } from './piAnchors.js';
 import { completionRoom, DEFAULT_CONTEXT_WINDOW, estimateTokens, outputOverrunLimit, piLimitsFor } from './piLimits.js';
 import { createPiModelRuntime } from './piProvider.js';
@@ -64,6 +65,9 @@ function buildUserPrompt(input: PiInput, numberedDiff: string): string {
     '<review-diff>',
     numberedDiff,
     '</review-diff>',
+    input.boundaryContext
+      ? `以下是相邻块的补丁原文，仅供理解上下文，不能作为本块问题的定位依据。\n<adjacent-diff>\n${input.boundaryContext}\n</adjacent-diff>`
+      : '',
     '分析完成后调用 submit_review 提交唯一结构化报告。',
   ].filter(Boolean).join('\n\n');
 }
@@ -102,8 +106,20 @@ function boundOutput(payload: unknown, ceiling: number, protocol: PiInput['provi
   return { request, maxTokens };
 }
 
-/** Run a Pi Agent code review with the fixed, workspace-confined tool set. */
-export async function runPiReview(input: PiInput, signal: AbortSignal): Promise<PiResult> {
+/** Shared by every patch conversation in one attempt. */
+export function createPiStats(input: PiInput | PiJob): PiStats {
+  const chunks = 'chunks' in input ? input.chunks : [input];
+  return {
+    turns: 0, toolCalls: 0, inputTokens: 0, outputTokens: 0,
+    files: new Set(chunks.flatMap((part) => part.changedFiles)).size,
+    maxTurns: input.config.maxTurns, modelLabel: `${input.provider.name} · ${input.provider.model}`,
+    chunks: chunks.length, chunk: 1, rejected: 0, repeated: 0, toolCounts: {},
+  };
+}
+
+export async function runPiReview(
+  input: PiInput, signal: AbortSignal, stats = createPiStats(input), progress?: (stats: PiStats) => void
+): Promise<PiResult> {
   if (signal.aborted) throw abortError(signal);
   const limits = input.limits ?? piLimitsFor(DEFAULT_CONTEXT_WINDOW);
   const provider = await createPiModelRuntime(input.provider, input.config);
@@ -118,14 +134,19 @@ export async function runPiReview(input: PiInput, signal: AbortSignal): Promise<
   let report: NormalizedReport | undefined;
   const { maxTurns, timeoutSec } = input.config;
   const view = parseChunk(input.diff);
-  const stats: PiStats = {
-    turns: 0,
-    toolCalls: 0,
-    inputTokens: 0,
-    outputTokens: 0,
-    files: input.changedFiles.length,
-  };
+  const initialTurns = stats.turns;
+  let remaining = maxTurns;
+  let previousQuery = '';
+  let consecutive = 0;
+  let loopDetected = false;
+  let submitOnly = maxTurns === 1;
+  let corrections = 0;
+  let rejectedTurns = 0;
+  const initialRejected = stats.rejected ?? 0;
+  const overBudget = () => input.config.tokenBudget > 0 &&
+    stats.inputTokens + stats.outputTokens >= input.config.tokenBudget;
 
+  if (overBudget()) throw new Error('Pi 评审已达到 Token 预算');
   const tools = await createPiTools({ ...input, limits }, (submitted) => {
     report = submitted;
   });
@@ -133,7 +154,8 @@ export async function runPiReview(input: PiInput, signal: AbortSignal): Promise<
   // tool definitions the SDK serializes alongside it.
   const toolDefs = tools.map((tool) => [tool.name, tool.description, tool.parameters]);
   const promptTokens = (context: { systemPrompt?: string; messages?: unknown }): number =>
-    estimateTokens(JSON.stringify([context.systemPrompt ?? '', context.messages ?? [], toolDefs]));
+    estimateTokens(JSON.stringify([context.systemPrompt ?? '', context.messages ?? [],
+      submitOnly ? toolDefs.filter(([name]) => name === 'submit_review') : toolDefs]));
   let status: number | undefined;
   let retryAfterMs: number | undefined;
   const streamFn: StreamFn = (model, context, options) => {
@@ -147,7 +169,7 @@ export async function runPiReview(input: PiInput, signal: AbortSignal): Promise<
     return provider.models.streamSimple(model, context, {
       ...options,
       fetch: provider.fetch,
-      timeoutMs: timeoutSec * 1_000,
+      timeoutMs: Math.min(MAX_DELAY_MS, timeoutSec * 1_000),
       maxRetries: 0,
       onResponse: async (response, responseModel) => {
         status = response.status;
@@ -164,23 +186,56 @@ export async function runPiReview(input: PiInput, signal: AbortSignal): Promise<
       maxTokens: requestOutputLimit,
     });
   };
+  const submitTools = tools.filter((tool) => tool.name === 'submit_review');
+  const finalInstruction = '停止查询。请立即调用 submit_review 提交完整报告，修正已有校验错误。';
   const agent = new Agent({
     initialState: {
-      systemPrompt: buildSystemPrompt(input, maxTurns),
+      systemPrompt: buildSystemPrompt(input, maxTurns) + (submitOnly ? '\n' + finalInstruction : ''),
       model: provider.model,
-      tools,
+      tools: submitOnly ? submitTools : tools,
       thinkingLevel: provider.supportsReasoning ? input.config.thinkingLevel : 'off',
     },
     streamFn,
     toolExecution: 'sequential',
+    // Pi replays tool declarations from system messages. Change the executable set
+    // before the SDK emits its tool delta, not just the provider request payload.
+    prepareNextTurnWithContext: ({ context }) => submitOnly ? {
+      context: { ...context, tools: submitTools },
+      messages: [{ role: 'user', content: finalInstruction, timestamp: Date.now() }],
+    } : undefined,
     maxRetryDelayMs: 0,
-    beforeToolCall: async () => {
+    beforeToolCall: async ({ toolCall, args }) => {
       if (report) return { block: true, reason: 'Review has already been submitted', terminate: true };
+      if (toolCall.name === 'submit_review') {
+        previousQuery = '';
+        return undefined;
+      }
+      if (submitOnly || loopDetected) return { block: true, reason: 'Stop querying and call submit_review.' };
+      // Compare validated arguments in memory only. Never store source paths or queries.
+      const query = JSON.stringify([toolCall.name, args]);
+      consecutive = query === previousQuery ? consecutive + 1 : 1;
+      previousQuery = query;
+      if (consecutive >= 3) {
+        loopDetected = true;
+        stats.repeated = (stats.repeated ?? 0) + 1;
+        return { block: true, reason: 'Repeated identical query. Use the evidence already gathered and submit_review.' };
+      }
       return undefined;
     },
     finishTurn: (turn) => {
       stats.turns += 1;
-      if (report || stats.turns >= maxTurns) return { action: 'end' };
+      remaining -= 1;
+      progress?.(stats);
+      if (report || remaining === 0 || overBudget()) return { action: 'end' };
+      const rejected = turn.toolResults.some((result) => result.toolName === 'submit_review' && result.isError);
+      rejectedTurns = rejected ? rejectedTurns + 1 : 0;
+      if (rejectedTurns >= 5) return { action: 'end' };
+      if (submitOnly && ++corrections >= 3) return { action: 'end' };
+      submitOnly = remaining === 1 || loopDetected;
+      if (!submitOnly && turn.toolResults.length && (remaining === 10 || remaining === 5)) {
+        const content = remaining === 10 ? '还剩 10 轮，只核实关键证据。' : '还剩 5 轮，请尽快调用 submit_review，预留校验修正时间。';
+        agent.steer({ role: 'user', content: [{ type: 'text', text: content }], timestamp: Date.now() });
+      }
       // A plain-text answer ends the conversation after one turn. Ask once more
       // for the structured submission while turns remain: a model that answers
       // in text again will keep doing so, and every turn costs time and tokens.
@@ -196,7 +251,15 @@ export async function runPiReview(input: PiInput, signal: AbortSignal): Promise<
   // estimated tokens, so a long English or JSON report is not mistaken for one.
   let outputTokens = 0;
   agent.subscribe((event) => {
-    if (event.type === 'tool_execution_start') stats.toolCalls += 1;
+    if (event.type === 'tool_execution_start') {
+      stats.toolCalls += 1;
+      const counts = stats.toolCounts ??= {};
+      const name = tools.some((tool) => tool.name === event.toolName) ? event.toolName : 'other';
+      counts[name] = (counts[name] ?? 0) + 1;
+    }
+    if (event.type === 'tool_execution_end' && event.toolName === 'submit_review' && event.isError && !report) {
+      stats.rejected = (stats.rejected ?? 0) + 1;
+    }
     if (event.type === 'message_start') outputTokens = 0;
     if (event.type === 'message_end') {
       countUsage(stats, event);
@@ -219,11 +282,10 @@ export async function runPiReview(input: PiInput, signal: AbortSignal): Promise<
   const abortAgent = () => agent.abort();
   signal.addEventListener('abort', abortFromCaller, { once: true });
   abortController.signal.addEventListener('abort', abortAgent, { once: true });
-  const timer = setTimeout(() => {
+  const clearDeadline = startPiTimer(timeoutSec, () => {
     timedOut = true;
     abortController.abort(new Error(`Pi review timed out after ${timeoutSec} seconds`));
-  }, timeoutSec * 1_000);
-  timer.unref?.();
+  });
 
   try {
     if (signal.aborted) throw abortError(signal);
@@ -237,8 +299,18 @@ export async function runPiReview(input: PiInput, signal: AbortSignal): Promise<
       throw new Error(`Pi Agent failed: ${agent.state.errorMessage}`);
     }
     if (!report) {
+      if (overBudget()) throw new Error('Pi 评审已达到 Token 预算');
+      stats.exhausted = remaining === 0;
+      const rejected = (stats.rejected ?? 0) - initialRejected;
+      const reason = [
+        remaining === 0 && '本块轮数耗尽',
+        loopDetected && '连续重复查询',
+        rejectedTurns >= 5 && '连续 5 轮提交失败，已提前停止',
+        rejected && `本块提交失败 ${rejected} 次，请检查报告格式和变更行号`,
+        !rejected && '未收到有效的 submit_review 调用',
+      ].filter(Boolean).join('，');
       const cut = truncated ? `; the model used up its output limit in ${truncated} response${truncated === 1 ? '' : 's'}` : '';
-      throw new Error(`Pi Agent did not submit a valid review (turns used: ${stats.turns}/${maxTurns}${cut})`);
+      throw new Error(`Pi Agent did not submit a valid review (turns used: ${stats.turns - initialTurns}/${maxTurns}${cut})，${reason}`);
     }
     return { report, stats };
   } catch (error) {
@@ -248,7 +320,7 @@ export async function runPiReview(input: PiInput, signal: AbortSignal): Promise<
     const failure = modelFailure(message, status, retryAfterMs);
     throw new PiReviewError('Pi review failed: ' + message, failure, error);
   } finally {
-    clearTimeout(timer);
+    clearDeadline();
     signal.removeEventListener('abort', abortFromCaller);
     abortController.signal.removeEventListener('abort', abortAgent);
     if (agent.state.isStreaming) agent.abort();

@@ -8,6 +8,7 @@ import type {
   EngineCapabilities, EngineProbe, EngineRawResult, NormalizedReport, PrepareContext,
   PrepareResult, ReviewEngine, ReviewRequest,
 } from '../types.js';
+import { startPiTimer } from './piTimer.js';
 import { parsePiConfig, PI_DEFAULTS } from './piConfig.js';
 import { preparePiReview } from './piDiff.js';
 import { piLimitsFor } from './piLimits.js';
@@ -28,6 +29,7 @@ export class PiEngine implements ReviewEngine {
   private provider?: OcrProviderSettings;
   private limits?: PiLimits;
   private deadline?: AbortSignal;
+  private clearDeadline?: () => void;
 
   constructor(
     readonly engineId: number,
@@ -58,13 +60,20 @@ export class PiEngine implements ReviewEngine {
     if (!provider || !PI_PROTOCOLS.has(provider.protocol)) throw new Error('Pi 模型不存在或协议不受支持');
     if (!provider.apiKey?.trim()) throw new Error('Pi 模型缺少 API 密钥');
     this.provider = provider;
-    const timeout = AbortSignal.timeout(this.config.timeoutSec * 1000);
+    const controller = new AbortController();
+    this.clearDeadline = startPiTimer(this.config.timeoutSec, () => controller.abort(new Error('Pi 评审超时')));
+    const timeout = controller.signal;
     this.deadline = ctx.signal ? AbortSignal.any([ctx.signal, timeout]) : timeout;
-    this.limits = piLimitsFor(this.config.contextWindow);
+    this.limits = piLimitsFor(this.config.contextWindow, this.config.chunkKiB);
     this.prepared = await preparePiReview(this.dataDir, { ...ctx, signal: this.deadline }, {
       limits: this.limits,
       unreviewable: this.config.unreviewable,
       largeHunks: this.config.largeHunks,
+      maxChunks: this.config.maxChunks,
+      maxPatchKiB: this.config.maxPatchKiB,
+    }).catch((error) => {
+      this.clearDeadline?.();
+      throw error;
     });
     return this.prepared;
   }
@@ -73,11 +82,20 @@ export class PiEngine implements ReviewEngine {
     if (!this.prepared || !this.provider || !this.limits) return { exitCode: -1, retryable: false, error: 'Pi 评审尚未准备' };
     try {
       const { workspacePath, chunks, skipped } = this.prepared;
+      const saveStats = this.db.prepare("UPDATE task SET pi_stats = ? WHERE id = ? AND status = 'running'");
       const reply = await runPiJob({
         workspacePath, chunks, skippedFiles: skipped, provider: this.provider, config: this.config, limits: this.limits,
         node: req.task.node, commitMessage: req.task.commitMessage,
         memory: this.config.useMemory ? req.requirementText : undefined,
-      }, this.deadline, ctx.onSpawn);
+      }, this.deadline, ctx.onSpawn, (stats) => {
+        try {
+          saveStats.run(JSON.stringify(stats), req.task.id);
+        } catch {
+          // A transient checkpoint failure must not escape the IPC event handler.
+          // The final snapshot is persisted separately.
+        }
+      });
+      if (!reply.ok && reply.stats) saveStats.run(JSON.stringify(reply.stats), req.task.id);
       ctx.signal?.throwIfAborted();
       if (this.deadline?.aborted) return { exitCode: -1, retryable: false, error: 'Pi 评审超时' };
       if (!reply.ok) return { exitCode: -1, error: reply.error, retryable: reply.retryable, failure: reply.failure };
@@ -87,6 +105,8 @@ export class PiEngine implements ReviewEngine {
       ctx.signal?.throwIfAborted();
       const error = this.deadline?.aborted ? 'Pi 评审超时' : err instanceof Error ? err.message : String(err);
       return { exitCode: -1, retryable: false, error };
+    } finally {
+      this.clearDeadline?.();
     }
   }
 
@@ -111,7 +131,7 @@ export async function testPiProvider(
     const reply = await runPiJob({
       workspacePath, node: 'test', provider,
       chunks: [{ changedFiles: ['example.txt'], diff: '--- /dev/null\n+++ b/example.txt\n@@ -0,0 +1 @@\n+hello\n' }],
-      limits: piLimitsFor(config.contextWindow),
+      limits: piLimitsFor(config.contextWindow, config.chunkKiB),
       config: {
         ...config, useMemory: false, instructions: '', maxTurns: 3,
         // Thinking models on local hardware often need more than half a minute.

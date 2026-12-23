@@ -6,6 +6,7 @@ export interface PiConfig {
   language: string;
   thinkingLevel: 'off' | 'low' | 'medium' | 'high';
   maxTurns: number;
+  tokenBudget: number;
   timeoutSec: number;
   useMemory: boolean;
   instructions: string;
@@ -17,6 +18,9 @@ export interface PiConfig {
   unreviewable: 'fail' | 'skip';
   /** A single hunk larger than one chunk: fail the review, or split it by lines. */
   largeHunks: 'fail' | 'split';
+  maxChunks: number;
+  maxPatchKiB: number;
+  chunkKiB: number;
   /** Chat Completions output-limit parameter; `max_tokens` is what Ollama-like servers honour. */
   maxTokensField: 'default' | 'max_tokens';
 }
@@ -39,6 +43,8 @@ export interface PiLimits {
 export interface PiInput {
   workspacePath: string;
   diff: string;
+  /** Adjacent lines from a split hunk, excluded from report anchors. */
+  boundaryContext?: string;
   changedFiles: string[];
   /** Files excluded from review because they are binary or protected. */
   skippedFiles?: string[];
@@ -57,6 +63,14 @@ export interface PiStats {
   inputTokens: number;
   outputTokens: number;
   files: number;
+  maxTurns?: number;
+  modelLabel?: string;
+  chunks?: number;
+  chunk?: number;
+  rejected?: number;
+  repeated?: number;
+  exhausted?: boolean;
+  toolCounts?: Record<string, number>;
 }
 
 export interface PiResult {
@@ -64,10 +78,10 @@ export interface PiResult {
   stats: PiStats;
 }
 
-export type PiChunk = Pick<PiInput, 'diff' | 'changedFiles'>;
+export type PiChunk = Pick<PiInput, 'diff' | 'changedFiles' | 'boundaryContext'>;
 
 export interface PiJob extends Omit<PiInput, keyof PiChunk> {
   chunks: PiChunk[];
 }
 
-export type PiReply = { ok: true; result: PiResult } | { ok: false; error: string; retryable: boolean; failure?: ReviewFailure };
+export type PiReply = { ok: true; result: PiResult } | { ok: false; stats?: PiStats; error: string; retryable: boolean; failure?: ReviewFailure };

@@ -108,7 +108,11 @@ export interface Task {
   /** Model bound at enqueue time ("name · model"); undefined for legacy rows. */
   providerLabel?: string;
   engineName?: string;
-  piStats?: { turns: number; toolCalls: number; inputTokens: number; outputTokens: number; files: number };
+  piStats?: {
+    turns: number; toolCalls: number; inputTokens: number; outputTokens: number; files: number;
+    maxTurns?: number; modelLabel?: string; chunk?: number; chunks?: number; rejected?: number;
+    repeated?: number; exhausted?: boolean; toolCounts?: Record<string, number>;
+  };
   error?: string;
   ocrExitCode?: number;
   startedAt?: string;
@@ -448,6 +452,7 @@ export interface PiConfig {
   language: string;
   thinkingLevel: 'off' | 'low' | 'medium' | 'high';
   maxTurns: number;
+  tokenBudget: number;
   timeoutSec: number;
   useMemory: boolean;
   instructions: string;
@@ -455,6 +460,9 @@ export interface PiConfig {
   contextWindow: number;
   unreviewable: 'fail' | 'skip';
   largeHunks: 'fail' | 'split';
+  maxChunks: number;
+  maxPatchKiB: number;
+  chunkKiB: number;
   maxTokensField: 'default' | 'max_tokens';
 }
 

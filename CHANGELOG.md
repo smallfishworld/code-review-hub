@@ -5,6 +5,24 @@ When preparing a new release, add a `## [X.Y.Z] - YYYY-MM-DD` section with `### 
 
 ---
 
+## [0.2.10] - 2026-12-23
+
+### English
+
+- New Pi engines default to 500 turns and 3600 seconds. Configure larger budgets without fixed application ceilings. Existing explicit settings remain in effect.
+- Pi splits oversized Git and SVN hunks at block or line boundaries. Nearby lines help explain the change without expanding the reportable range. Set the chunk size manually or let the context window determine it.
+- The final turn is reserved for submitting a report. Repeated identical queries and rejected reports have stopping rules. An optional token budget applies across chunks.
+- Review Engines shows model usage, success rate, turn distribution and P95 over 7, 30 or 90 days. Task details include tool counts and progress for failed reviews.
+
+### 简体中文
+
+- 新建 Pi 引擎默认最多 500 轮、3600 秒。轮数、超时、上下文窗口和补丁分块参数均可按需调大，升级保留已保存的设置。
+- Git 和 SVN 超大差异段优先按代码块边界拆分，必要时按行拆分。相邻代码只供参考，缺陷仍须定位在本块。单块容量可手动填写，也可随上下文窗口自动调整。
+- 最后一轮只允许提交报告，重复查询和连续提交失败会提前收尾。可选 Token 预算由全部补丁块共享。
+- 评审引擎页可按模型查看近 7、30 或 90 天的成功率、轮数分布、P95 和 Token 用量。任务失败后仍可查看工具调用和分块进度。
+
+---
+
 ## [0.2.9] - 2026-12-18
 
 ### English

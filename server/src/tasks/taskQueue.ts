@@ -449,6 +449,7 @@ export class TaskQueue extends EventEmitter {
       for (let attempt = 0; attempt <= maxRetries; attempt++) {
         if (attempt > 0) {
           if (controller.signal.aborted) break;
+          if (task.engineId) this.db.prepare('UPDATE task SET pi_stats = NULL WHERE id = ? AND pi_stats IS NOT NULL').run(task.id);
           this.logs?.warn('task', `#${task.id} 评审失败，正在进行第 ${attempt}/${maxRetries} 次自动重试`);
         }
         attempts = attempt + 1;
