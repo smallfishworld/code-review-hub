@@ -159,6 +159,9 @@ describe('Pi engine through the hub', () => {
     for (const config of [{ maxTurns: 0 }, { apiKey: key }, { useMemory: '1' }, { timeoutSec: 20 }, null]) {
       expect((await app.inject({ method: 'PUT', url, payload: { config } })).statusCode).toBe(400);
     }
+    const custom = { maxTurns: 2500, maxChunks: 1200, maxPatchKiB: 65536, timeoutSec: 86400,
+      contextWindow: 3000000, chunkKiB: 256 };
+    expect((await app.inject({ method: 'PUT', url, payload: { config: custom } })).json().config).toMatchObject(custom);
     const updated = await app.inject({ method: 'PUT', url, payload: { config: { useMemory: false, instructions: 'private rules' } } });
     expect(updated.json()).toMatchObject({ config: { ...PI_DEFAULTS, useMemory: false, instructions: 'private rules' },
       capabilities: { mcp: 'none', memoryInjection: 'none' } });
@@ -506,10 +509,10 @@ describe('Pi engine through the hub', () => {
     const limited = queue.enqueue(id, node, 'manual');
     await queue.idle();
     expect(queue.get(limited.id)).toMatchObject({ status: 'failed', error: expect.stringMatching(/32768|32 KiB/) });
-    setConfig({ ...PI_DEFAULTS, maxChunks: 1 });
+    setConfig({ ...PI_DEFAULTS, chunkKiB: 32, maxChunks: 2 });
     const capped = queue.enqueue(id, node, 'manual');
     await queue.idle();
-    expect(queue.get(capped.id)).toMatchObject({ status: 'failed', error: expect.stringContaining('超过 1 块') });
+    expect(queue.get(capped.id)).toMatchObject({ status: 'failed', error: expect.stringContaining('超过 2 块') });
     setConfig({ ...PI_DEFAULTS, largeHunks: 'fail' });
     const plain = queue.enqueue(id, node, 'manual');
     await queue.idle();

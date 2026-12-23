@@ -414,7 +414,7 @@ export const en: Record<MessageKey, string> = {
   'piUsage.rate': 'Success rate',
   'piUsage.totalTokens': 'Total tokens',
   'piUsage.avgTokens': 'Tokens per task',
-  'piUsage.high': 'P95 exceeds 800 turns. Check large commits and repeated tool calls.',
+  'engines.pi.chunkKiB': 'Chunk size (KiB, 0 for automatic)',
   'piUsage.title': 'Pi model usage',
   'piUsage.engine': 'Review engine',
   'piUsage.window': 'Time window',

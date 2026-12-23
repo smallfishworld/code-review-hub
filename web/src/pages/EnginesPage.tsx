@@ -11,7 +11,7 @@ const KIND_VALUES = ['ocr', 'pi', 'claude-code', 'codex', 'custom-http', 'custom
 const DEFAULT_PI: PiConfig = {
   language: '简体中文',
   thinkingLevel: 'medium',
-  maxTurns: 200,
+  maxTurns: 500,
   tokenBudget: 0,
   timeoutSec: 3600,
   useMemory: true,
@@ -22,6 +22,7 @@ const DEFAULT_PI: PiConfig = {
   largeHunks: 'split',
   maxChunks: 100,
   maxPatchKiB: 3200,
+  chunkKiB: 0,
   maxTokensField: 'default',
 };
 const DEFAULT_OCR: OcrConfig = { concurrency: 8, llmMaxConcurrency: 4 };
@@ -193,7 +194,6 @@ export function EnginesPage() {
                   <label>
                     {t('engines.pi.language')}
                     <input
-                      maxLength={40}
                       value={config.language}
                       onChange={(e) => setConfig({ ...config, language: e.target.value })}
                       required
@@ -218,7 +218,6 @@ export function EnginesPage() {
                     <input
                       type="number"
                       min={1}
-                      max={1000}
                       value={config.maxTurns}
                       onChange={(e) => setConfig({ ...config, maxTurns: Number(e.target.value) })}
                     />
@@ -228,7 +227,6 @@ export function EnginesPage() {
                     <input
                       type="number"
                       min={30}
-                      max={7200}
                       value={config.timeoutSec}
                       onChange={(e) => setConfig({ ...config, timeoutSec: Number(e.target.value) })}
                     />
@@ -253,8 +251,6 @@ export function EnginesPage() {
                     <input
                       type="number"
                       min={2048}
-                      max={2000000}
-                      step={256}
                       value={config.contextWindow}
                       onChange={(e) => setConfig({ ...config, contextWindow: Number(e.target.value) })}
                     />
@@ -285,12 +281,12 @@ export function EnginesPage() {
                   </label>
                   <label>
                     {t('engines.pi.maxChunks')}
-                    <input type="number" min={1} max={1000} required value={config.maxChunks}
+                    <input type="number" min={1} required value={config.maxChunks}
                       onChange={(e) => setConfig({ ...config, maxChunks: Number(e.target.value) })} />
                   </label>
                   <label>
                     {t('engines.pi.maxPatchKiB')}
-                    <input type="number" min={1} max={16384} required value={config.maxPatchKiB}
+                    <input type="number" min={1} required value={config.maxPatchKiB}
                       onChange={(e) => setConfig({ ...config, maxPatchKiB: Number(e.target.value) })} />
                   </label>
                   <label>
@@ -311,8 +307,13 @@ export function EnginesPage() {
                       onChange={(e) => setConfig({ ...config, tokenBudget: Number(e.target.value) })} />
                   </label>
                 </div>
+                <label>
+                  {t('engines.pi.chunkKiB')}
+                  <input type="number" min={0} required value={config.chunkKiB}
+                    onChange={(e) => setConfig({ ...config, chunkKiB: Number(e.target.value) })} />
+                </label>
                 <p className="muted small">{t('engines.pi.chunkHint', {
-                  size: Number((Math.min(131072, Math.max(2048, Math.floor(config.contextWindow / 2))) / 1024).toFixed(2)),
+                  size: config.chunkKiB || Number((Math.max(2048, Math.floor(config.contextWindow / 2)) / 1024).toFixed(2)),
                   count: Math.min(config.maxTurns, config.maxChunks),
                 })}</p>
                 <p className="muted small">{t('engines.pi.budgetHint')}</p>
@@ -328,7 +329,6 @@ export function EnginesPage() {
                 <label>
                   {t('engines.pi.instructions')}
                   <textarea
-                    maxLength={8000}
                     rows={5}
                     value={config.instructions}
                     onChange={(e) => setConfig({ ...config, instructions: e.target.value })}

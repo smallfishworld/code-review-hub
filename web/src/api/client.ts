@@ -462,6 +462,7 @@ export interface PiConfig {
   largeHunks: 'fail' | 'split';
   maxChunks: number;
   maxPatchKiB: number;
+  chunkKiB: number;
   maxTokensField: 'default' | 'max_tokens';
 }
 

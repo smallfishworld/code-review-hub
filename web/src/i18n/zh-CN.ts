@@ -412,7 +412,7 @@ export const zhCN = {
   'piUsage.rate': '成功率',
   'piUsage.totalTokens': '总 Token',
   'piUsage.avgTokens': '平均每任务 Token',
-  'piUsage.high': 'P95 已超过 800 轮，建议先检查大型提交和重复工具调用。',
+  'engines.pi.chunkKiB': '单块容量（KiB，0 自动）',
   'piUsage.title': 'Pi 模型调用统计',
   'piUsage.engine': '评审引擎',
   'piUsage.window': '统计范围',

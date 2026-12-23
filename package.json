@@ -1,6 +1,6 @@
 {
   "name": "code-review-hub",
-  "version": "0.2.9",
+  "version": "0.2.10",
   "private": true,
   "description": "Automated AI code review platform for SVN/Git repositories, with OCR and Pi Agent",
   "type": "module",

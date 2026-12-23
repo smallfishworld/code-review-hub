@@ -3,7 +3,6 @@ import type { PiLimits } from './contracts.js';
 /** Context window assumed when the engine does not declare one. */
 export const DEFAULT_CONTEXT_WINDOW = 128_000;
 
-const MAX_CHUNK_BYTES = 128 * 1024;
 const MIN_CHUNK_BYTES = 2 * 1024;
 const MAX_MEMORY_CHARS = 20_000;
 const MAX_TOOL_CHARS = 14_000;
@@ -11,11 +10,11 @@ const MIN_TOOL_CHARS = 3_000;
 const MAX_OUTPUT_TOKENS = 8_192;
 
 /** Leave room for line numbers, tools, subsequent conversation and the report. */
-export function piLimitsFor(contextWindow: number): PiLimits {
+export function piLimitsFor(contextWindow: number, chunkKiB = 0): PiLimits {
   return {
     contextWindow,
     // Roughly one eighth of the window, counting 4 bytes per token.
-    chunkBytes: Math.min(MAX_CHUNK_BYTES, Math.max(MIN_CHUNK_BYTES, Math.floor(contextWindow / 2))),
+    chunkBytes: chunkKiB ? chunkKiB * 1024 : Math.max(MIN_CHUNK_BYTES, Math.floor(contextWindow / 2)),
     memoryChars: Math.min(MAX_MEMORY_CHARS, Math.floor(contextWindow * 0.15625)),
     toolChars: Math.min(MAX_TOOL_CHARS, Math.max(MIN_TOOL_CHARS, Math.floor(contextWindow * 0.109375))),
     // The window, not a share of it: a thinking model may spend most of a small

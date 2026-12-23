@@ -1,3 +1,4 @@
+import { startPiTimer } from './piTimer.js';
 import { fork } from 'node:child_process';
 import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -51,9 +52,9 @@ export async function runPiJob(job: PiJob, signal: AbortSignal | undefined, onSp
         child.kill('SIGKILL');
       };
       const cancel = () => stop('Pi 评审已取消');
-      const timer = setTimeout(() => stop('Pi 评审超时'), job.config.timeoutSec * 1000);
+      const clearDeadline = startPiTimer(job.config.timeoutSec, () => stop('Pi 评审超时'));
       const cleanup = () => {
-        clearTimeout(timer);
+        clearDeadline();
         signal?.removeEventListener('abort', cancel);
       };
       child.once('error', (err) => {

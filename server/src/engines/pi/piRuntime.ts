@@ -1,3 +1,4 @@
+import { MAX_DELAY_MS, startPiTimer } from './piTimer.js';
 import { Agent } from '@earendil-works/pi-agent-core';
 import type { AgentEvent, StreamFn } from '@earendil-works/pi-agent-core';
 import type { AssistantMessage } from '@earendil-works/pi-ai';
@@ -168,7 +169,7 @@ export async function runPiReview(
     return provider.models.streamSimple(model, context, {
       ...options,
       fetch: provider.fetch,
-      timeoutMs: timeoutSec * 1_000,
+      timeoutMs: Math.min(MAX_DELAY_MS, timeoutSec * 1_000),
       maxRetries: 0,
       onResponse: async (response, responseModel) => {
         status = response.status;
@@ -281,11 +282,10 @@ export async function runPiReview(
   const abortAgent = () => agent.abort();
   signal.addEventListener('abort', abortFromCaller, { once: true });
   abortController.signal.addEventListener('abort', abortAgent, { once: true });
-  const timer = setTimeout(() => {
+  const clearDeadline = startPiTimer(timeoutSec, () => {
     timedOut = true;
     abortController.abort(new Error(`Pi review timed out after ${timeoutSec} seconds`));
-  }, timeoutSec * 1_000);
-  timer.unref?.();
+  });
 
   try {
     if (signal.aborted) throw abortError(signal);
@@ -320,7 +320,7 @@ export async function runPiReview(
     const failure = modelFailure(message, status, retryAfterMs);
     throw new PiReviewError('Pi review failed: ' + message, failure, error);
   } finally {
-    clearTimeout(timer);
+    clearDeadline();
     signal.removeEventListener('abort', abortFromCaller);
     abortController.signal.removeEventListener('abort', abortAgent);
     if (agent.state.isStreaming) agent.abort();

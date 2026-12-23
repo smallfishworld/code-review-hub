@@ -20,6 +20,7 @@ export interface PiConfig {
   largeHunks: 'fail' | 'split';
   maxChunks: number;
   maxPatchKiB: number;
+  chunkKiB: number;
   /** Chat Completions output-limit parameter; `max_tokens` is what Ollama-like servers honour. */
   maxTokensField: 'default' | 'max_tokens';
 }

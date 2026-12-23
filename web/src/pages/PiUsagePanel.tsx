@@ -88,9 +88,9 @@ function UsageResults({ engineId, days, controls }: { engineId: number; days: nu
             </div>
             <p className="small">
               {stats.exhausted ? t('piUsage.check')
-                : stats.succeeded >= 20 && stats.p95 !== null && stats.p95 <= 800
+                : stats.succeeded >= 20 && stats.p95 !== null
                   ? t('piUsage.suggest', { p95: stats.p95, n: Math.ceil(stats.p95 * 1.25) })
-                   : stats.succeeded < 20 ? t('piUsage.few') : t('piUsage.high')}
+                  : t('piUsage.few')}
             </p>
             <p className="muted small">{t('piUsage.note')} {data.truncated && t('piUsage.truncated')}</p>
           </>

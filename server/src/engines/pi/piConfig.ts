@@ -1,12 +1,9 @@
 import type { PiConfig } from './contracts.js';
 
-export const MAX_CHUNKS = 1000;
-export const MAX_PATCH_KIB = 16384;
-
 export const PI_DEFAULTS: Readonly<PiConfig> = {
   language: '简体中文',
   thinkingLevel: 'medium',
-  maxTurns: 200,
+  maxTurns: 500,
   tokenBudget: 0,
   timeoutSec: 3600,
   useMemory: true,
@@ -17,6 +14,7 @@ export const PI_DEFAULTS: Readonly<PiConfig> = {
   largeHunks: 'split',
   maxChunks: 100,
   maxPatchKiB: 3200,
+  chunkKiB: 0,
   maxTokensField: 'default',
 };
 
@@ -27,39 +25,42 @@ export function parsePiConfig(input: unknown): PiConfig {
     throw new Error('Pi 配置包含未知字段');
   }
   const config = { ...PI_DEFAULTS, ...input };
-  if (typeof config.language !== 'string' || !config.language.trim() || config.language.length > 40) {
-    throw new Error('评审语言须为 1 到 40 个字符');
+  if (typeof config.language !== 'string' || !config.language.trim()) {
+    throw new Error('评审语言不能为空');
   }
   if (!['off', 'low', 'medium', 'high'].includes(config.thinkingLevel)) {
     throw new Error('无效的推理强度');
   }
-  if (!Number.isInteger(config.maxTurns) || config.maxTurns < 1 || config.maxTurns > 1000) {
-    throw new Error('Agent 最大轮数须为 1 到 1000 的整数');
+  if (!Number.isSafeInteger(config.maxTurns) || config.maxTurns < 1) {
+    throw new Error('Agent 最大轮数须为正整数');
   }
   if (!Number.isSafeInteger(config.tokenBudget) || config.tokenBudget < 0) {
     throw new Error('Token 预算须为非负安全整数');
   }
-  if (!Number.isInteger(config.timeoutSec) || config.timeoutSec < 30 || config.timeoutSec > 7200) {
-    throw new Error('超时时间须为 30 到 7200 秒的整数');
+  if (!Number.isSafeInteger(config.timeoutSec) || config.timeoutSec < 30) {
+    throw new Error('超时时间须为至少 30 秒的整数');
   }
   if (typeof config.useMemory !== 'boolean') throw new Error('项目记忆开关须为布尔值');
-  if (typeof config.instructions !== 'string' || config.instructions.length > 8000) {
-    throw new Error('自定义评审规则最多 8000 个字符');
+  if (typeof config.instructions !== 'string') {
+    throw new Error('自定义评审规则须为文本');
   }
   if (!['auto', 'supported', 'none'].includes(config.reasoning as string)) {
     throw new Error('推理能力声明无效');
   }
-  if (!Number.isInteger(config.contextWindow) || config.contextWindow < 2048 || config.contextWindow > 2_000_000) {
-    throw new Error('上下文窗口须为 2048 到 2000000 的整数');
+  if (!Number.isSafeInteger(config.contextWindow) || config.contextWindow < 2048) {
+    throw new Error('上下文窗口须为至少 2048 的整数');
   }
   if (!['fail', 'skip'].includes(config.unreviewable as string)) {
     throw new Error('不可评审内容处理方式无效');
   }
-  if (!Number.isInteger(config.maxChunks) || config.maxChunks < 1 || config.maxChunks > MAX_CHUNKS) {
-    throw new Error(`补丁块数上限须为 1 到 ${MAX_CHUNKS} 的整数`);
+  if (!Number.isSafeInteger(config.maxChunks) || config.maxChunks < 1) {
+    throw new Error('补丁块数上限须为正整数');
   }
-  if (!Number.isInteger(config.maxPatchKiB) || config.maxPatchKiB < 1 || config.maxPatchKiB > MAX_PATCH_KIB) {
-    throw new Error(`补丁采集上限须为 1 到 ${MAX_PATCH_KIB} KiB 的整数`);
+  if (!Number.isSafeInteger(config.maxPatchKiB) || config.maxPatchKiB < 1) {
+    throw new Error('补丁采集上限须为正整数');
+  }
+  if (!Number.isSafeInteger(config.chunkKiB) || config.chunkKiB < 0) {
+    throw new Error('单块容量须为非负整数，0 表示自动');
   }
   if (!['fail', 'split'].includes(config.largeHunks as string)) {
     throw new Error('超大差异段处理方式无效');
