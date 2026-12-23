@@ -107,7 +107,7 @@ async function startMultiToolServer(steps: MultiToolStep[]) {
   cleanups.push(async () => {
     server.closeAllConnections();
     await new Promise<void>((resolve) => server.close(() => resolve()));
-    rmSync(workspace, { recursive: true, force: true });
+    rmDirSafe(workspace);
   });
   return {
     bodies,
@@ -770,7 +770,7 @@ rl.on('line', (line) => {
     const workspace = mkdtempSync(join(tmpdir(), 'crh-pi-cli-fix10-'));
     const binDir = mkdtempSync(join(tmpdir(), 'crh-pi-cli-bin10-'));
     cleanups.push(() => {
-      rmSync(workspace, { recursive: true, force: true });
+      rmDirSafe(workspace);
       rmSync(binDir, { recursive: true, force: true });
     });
 

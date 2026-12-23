@@ -1,4 +1,4 @@
-import { execFile, spawn, type ChildProcess } from 'node:child_process';
+import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -137,9 +137,15 @@ function killProcessTree(child: ChildProcess): void {
   const pid = child.pid;
   if (!pid) return;
   if (WINDOWS) {
-    execFile('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true }, () => {
+    try {
+      execFileSync('taskkill', ['/PID', String(pid), '/T', '/F'], {
+        windowsHide: true,
+        stdio: 'ignore',
+        timeout: 3_000,
+      });
+    } catch {
       try { child.kill('SIGKILL'); } catch { /* ignore */ }
-    });
+    }
     return;
   }
   try {

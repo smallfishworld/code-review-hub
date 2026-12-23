@@ -1,4 +1,4 @@
-import { execFile, spawn, type ChildProcess } from 'node:child_process';
+import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import type { AgentTool } from '@earendil-works/pi-agent-core';
 import type { EffectiveMcpServer } from '../../mcp/injector.js';
 import type { PiMcpServerSpec, PiMcpToolStats } from './contracts.js';
@@ -139,9 +139,15 @@ function killChildTree(child: ChildProcess): void {
   const pid = child.pid;
   if (!pid) return;
   if (WINDOWS) {
-    execFile('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true }, () => {
+    try {
+      execFileSync('taskkill', ['/PID', String(pid), '/T', '/F'], {
+        windowsHide: true,
+        stdio: 'ignore',
+        timeout: 3_000,
+      });
+    } catch {
       try { child.kill('SIGKILL'); } catch { /* ignore */ }
-    });
+    }
     return;
   }
   try {
