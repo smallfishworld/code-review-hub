@@ -33,11 +33,15 @@ export function piUsage(db: Database.Database, engineId: number, days: number) {
         if (stats.exhausted) target.exhausted++;
       }
       target.turns += stats.turns;
+      target.llmRequests += stats.llmRequests || stats.turns;
       target.inputTokens += stats.inputTokens || 0;
       target.outputTokens += stats.outputTokens || 0;
       target.toolCalls += stats.toolCalls || 0;
       target.rejected += stats.rejected || 0;
       target.repeated += stats.repeated || 0;
+      target.truncated += stats.truncated || 0;
+      target.compactions += stats.compactions || 0;
+      target.inSessionRetries += stats.inSessionRetries || 0;
     }
   }
   return {
@@ -49,8 +53,8 @@ export function piUsage(db: Database.Database, engineId: number, days: number) {
 
 function group() {
   return {
-    success: [] as number[], failed: 0, exhausted: 0, turns: 0, toolCalls: 0,
-    inputTokens: 0, outputTokens: 0, rejected: 0, repeated: 0,
+    success: [] as number[], failed: 0, exhausted: 0, turns: 0, llmRequests: 0, toolCalls: 0,
+    inputTokens: 0, outputTokens: 0, rejected: 0, repeated: 0, truncated: 0, compactions: 0, inSessionRetries: 0,
   };
 }
 

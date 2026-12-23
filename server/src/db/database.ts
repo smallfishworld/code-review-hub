@@ -4,7 +4,7 @@ import { join } from 'node:path';
 
 export type RepoType = 'svn' | 'git';
 
-export const SCHEMA_VERSION = 22;
+export const SCHEMA_VERSION = 23;
 
 /**
  * Ordered, append-only list of migrations. Each entry runs once, tracked in
@@ -779,6 +779,35 @@ const MIGRATIONS: {
       db.exec(`
         ALTER TABLE repo ADD COLUMN pre_review_command TEXT;
         ALTER TABLE repo ADD COLUMN post_review_command TEXT;
+      `);
+    },
+  },
+  {
+    version: 23,
+    name: 'pi-dual-track-and-provider-caps',
+    rebuildReferencedTable: true,
+    up: (db) => {
+      db.exec(`
+        CREATE TABLE engine_new (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          name TEXT NOT NULL UNIQUE,
+          kind TEXT NOT NULL CHECK (kind IN ('ocr','pi','pi-cli','claude-code','codex','custom-http','custom-script')),
+          config TEXT NOT NULL DEFAULT '{}',
+          credential_id INTEGER REFERENCES credential(id),
+          enabled INTEGER NOT NULL DEFAULT 1,
+          created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+          updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+        );
+        INSERT INTO engine_new SELECT * FROM engine;
+        UPDATE sqlite_sequence SET seq = MAX(seq, COALESCE(
+          (SELECT seq FROM sqlite_sequence WHERE name = 'engine'), 0))
+          WHERE name = 'engine_new';
+        DROP TABLE engine;
+        ALTER TABLE engine_new RENAME TO engine;
+        ALTER TABLE provider ADD COLUMN context_window INTEGER;
+        ALTER TABLE provider ADD COLUMN max_output_tokens INTEGER;
+        ALTER TABLE provider ADD COLUMN reasoning TEXT;
+        ALTER TABLE provider ADD COLUMN max_tokens_field TEXT;
       `);
     },
   },

@@ -34,6 +34,11 @@ export interface OcrProviderSettings {
   model: string;
   protocol: Protocol;
   apiKey: string | null;
+  /** Optional model capabilities stored on the provider (null/undefined = auto). */
+  contextWindow?: number | null;
+  maxOutputTokens?: number | null;
+  reasoning?: 'auto' | 'supported' | 'none' | null;
+  maxTokensField?: 'default' | 'max_tokens' | null;
 }
 
 export interface OcrConfigFile {
@@ -100,6 +105,14 @@ export function resolveProvider(
     protocol,
     apiKey: row.credential_id
       ? credentials.reveal(row.credential_id as number)
+      : null,
+    contextWindow: typeof row.context_window === 'number' ? row.context_window : null,
+    maxOutputTokens: typeof row.max_output_tokens === 'number' ? row.max_output_tokens : null,
+    reasoning: row.reasoning === 'auto' || row.reasoning === 'supported' || row.reasoning === 'none'
+      ? row.reasoning
+      : null,
+    maxTokensField: row.max_tokens_field === 'default' || row.max_tokens_field === 'max_tokens'
+      ? row.max_tokens_field
       : null,
   };
 }

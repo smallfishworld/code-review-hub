@@ -60,6 +60,12 @@ export const DEPENDENCY_SPECS: Record<
     conditional: true,
     officialUrl: 'https://git-scm.com/downloads',
   },
+  pi: {
+    conditional: true,
+    minVersion: '1.0.0',
+    note: '本机 Pi Agent CLI 引擎需要安装 @earendil-works/pi-coding-agent（pi >= 1.0.0）',
+    officialUrl: 'https://www.npmjs.com/package/@earendil-works/pi-coding-agent',
+  },
 };
 
 /** Extract the first `x.y[.z]` from a version line. */

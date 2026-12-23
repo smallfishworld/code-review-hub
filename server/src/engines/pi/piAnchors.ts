@@ -3,10 +3,6 @@ import { reportPath } from './piPaths.js';
 /**
  * Per-file review anchors for one patch chunk, plus the same chunk rendered
  * with a line number behind every hunk-line marker.
- *
- * Added and context lines carry their new-file line number, removed lines
- * carry the old one. Models copy these numbers instead of counting diff lines,
- * which they do unreliably.
  */
 export interface FileAnchors {
   /** Inclusive new-file line ranges covered by the hunks of this chunk. */
@@ -23,10 +19,99 @@ export interface ChunkView {
   numbered: string;
 }
 
-const GIT_HEADER = /^diff --git a\/(.+) b\/\1$/;
-const SVN_HEADER = /^Index: (.+)$/;
 const HUNK_HEADER = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/;
 const SVN_TARGET = /^(.*?)\s+\(revision /;
+
+/** Unquote a C-quoted Git diff path (handles spaces, `\"`, `\\`, `\t`, and UTF-8 octal escapes). */
+export function unquoteGitPath(token: string): string {
+  const trimmed = token.trim();
+  if (!trimmed.startsWith('"') || !trimmed.endsWith('"') || trimmed.length < 2) return trimmed;
+  const inner = trimmed.slice(1, -1);
+  const bytes: number[] = [];
+  for (let i = 0; i < inner.length; i += 1) {
+    const ch = inner[i];
+    if (ch !== '\\' || i + 1 >= inner.length) {
+      bytes.push(...Buffer.from(ch, 'utf8'));
+      continue;
+    }
+    const next = inner[i + 1];
+    if (next >= '0' && next <= '7') {
+      let oct = next;
+      let step = 1;
+      while (step < 3 && i + 1 + step < inner.length && inner[i + 1 + step] >= '0' && inner[i + 1 + step] <= '7') {
+        oct += inner[i + 1 + step];
+        step += 1;
+      }
+      bytes.push(parseInt(oct, 8) & 0xff);
+      i += step;
+      continue;
+    }
+    i += 1;
+    const map: Record<string, number> = { n: 10, r: 13, t: 9, b: 8, f: 12, '\\': 92, '"': 34 };
+    if (next in map) bytes.push(map[next]);
+    else bytes.push(...Buffer.from(next, 'utf8'));
+  }
+  return Buffer.from(bytes).toString('utf8');
+}
+
+function stripDiffPrefix(p: string, prefix: 'a/' | 'b/'): string | undefined {
+  return p.startsWith(prefix) ? p.slice(2) : undefined;
+}
+
+/**
+ * Extract the raw repository-relative path from a unified diff file header line
+ * (`diff --git ...` including quoted paths with spaces or renames, or `Index: ...`).
+ */
+export function parseDiffFileHeader(rawLine: string): string | undefined {
+  const line = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine;
+  if (line.startsWith('Index: ')) {
+    const svnPath = line.slice('Index: '.length);
+    return svnPath || undefined;
+  }
+  if (!line.startsWith('diff --git ')) return undefined;
+  const rest = line.slice('diff --git '.length).trim();
+
+  // Case 1: quoted tokens `"a/..." "b/..."` (or mixed quoted/unquoted)
+  if (rest.includes('"')) {
+    const tokens: string[] = [];
+    let idx = 0;
+    while (idx < rest.length && tokens.length < 3) {
+      while (idx < rest.length && rest[idx] === ' ') idx += 1;
+      if (idx >= rest.length) break;
+      if (rest[idx] === '"') {
+        let end = idx + 1;
+        while (end < rest.length) {
+          if (rest[end] === '\\') { end += 2; continue; }
+          if (rest[end] === '"') { end += 1; break; }
+          end += 1;
+        }
+        tokens.push(unquoteGitPath(rest.slice(idx, end)));
+        idx = end;
+      } else {
+        let end = rest.indexOf(' ', idx);
+        if (end === -1) end = rest.length;
+        tokens.push(rest.slice(idx, end));
+        idx = end;
+      }
+    }
+    if (tokens.length === 2) {
+      const bPath = stripDiffPrefix(tokens[1], 'b/');
+      const aPath = stripDiffPrefix(tokens[0], 'a/');
+      return bPath ?? aPath;
+    }
+  }
+
+  // Case 2: unquoted identical path `a/<p> b/<p>` (handles unquoted spaces too!)
+  const sameMatch = /^a\/(.+) b\/\1$/.exec(rest);
+  if (sameMatch) return sameMatch[1];
+
+  // Case 3: unquoted rename `a/<old> b/<new>`
+  const bMarker = rest.indexOf(' b/');
+  if (rest.startsWith('a/') && bMarker > 2) {
+    return rest.slice(bMarker + 3);
+  }
+  return undefined;
+}
 
 function inRanges(ranges: Array<[number, number]>, line: number): boolean {
   return ranges.some(([start, end]) => line >= start && line <= end);
@@ -47,8 +132,6 @@ function compress(ranges: Array<[number, number]>): Array<[number, number]> {
 export function parseChunk(diff: string): ChunkView {
   const files = new Map<string, FileAnchors>();
   const out: string[] = [];
-  // `current` is the file whose hunks are being read. Hunk state is dropped at
-  // every file header so a chunk that repeats the header for each file is safe.
   let current: FileAnchors | undefined;
   let currentName: string | undefined;
   let hunk:
@@ -68,14 +151,11 @@ export function parseChunk(diff: string): ChunkView {
     const line = cr ? raw.slice(0, -1) : raw;
     let rendered = line;
 
-    // Line-pattern matching only; nothing here runs a command.
-    const git = line.match(GIT_HEADER);
-    const svn = git ? undefined : line.match(SVN_HEADER);
-    const hunkHeader = git || svn ? undefined : line.match(HUNK_HEADER);
-    if (git || svn) {
-      current = open(reportPath((git ?? svn)![1]));
+    const headerPath = parseDiffFileHeader(line);
+    const hunkHeader = headerPath !== undefined ? undefined : line.match(HUNK_HEADER);
+    if (headerPath !== undefined) {
+      current = open(reportPath(headerPath));
     } else if (hunkHeader) {
-      // Fall back to the `+++` name for patches without a file header.
       if (!current) current = open(currentName);
       const newStart = Number(hunkHeader[3]);
       const newCount = hunkHeader[4] === undefined ? 1 : Number(hunkHeader[4]);
@@ -91,7 +171,6 @@ export function parseChunk(diff: string): ChunkView {
     } else if (hunk) {
       const marker = line[0];
       const text = line.slice(1);
-      // Some tools strip the leading space of an empty context line.
       const context = marker === ' ' || (line === '' && hunk.oldLeft > 0 && hunk.newLeft > 0);
       if (marker === '+' && hunk.newLeft > 0) {
         rendered = `+${hunk.newLine}:${text}`;
@@ -99,9 +178,6 @@ export function parseChunk(diff: string): ChunkView {
         hunk.newLeft -= 1;
       } else if (marker === '-' && hunk.oldLeft > 0) {
         rendered = `-${hunk.oldLine}:${text}`;
-        // The deletion points at the new-file line that follows it, or at the
-        // last line of the hunk when nothing follows, or at the line before a
-        // deletion-only hunk (the first remaining line at the top of a file).
         const adjacent = hunk.newLeft > 0
           ? hunk.newLine
           : hunk.newCount > 0
@@ -117,10 +193,9 @@ export function parseChunk(diff: string): ChunkView {
         hunk.oldLeft -= 1;
         hunk.newLeft -= 1;
       }
-      // Anything else ("\ No newline at end of file", a property diff) leaves the line as is.
       if (hunk.oldLeft <= 0 && hunk.newLeft <= 0) hunk = undefined;
     } else if (line.startsWith('+++ ')) {
-      const target = line.slice(4);
+      const target = unquoteGitPath(line.slice(4));
       if ((target === '/dev/null' || target.endsWith('(nonexistent)')) && current) current.deleted = true;
       else if (!current) {
         const svnTarget = target.match(SVN_TARGET);
@@ -143,10 +218,6 @@ function describe(anchors: FileAnchors): string {
   return `valid new-file lines for this chunk: ${shown.join(', ') || 'none'}${more}`;
 }
 
-/**
- * Map a reported line to a new-file line of this chunk. A line that names a
- * removed line (by its old number) is moved to the new-file line beside it.
- */
 export function resolveAnchorLine(anchors: FileAnchors, line: number): AnchorLine {
   if (inRanges(anchors.ranges, line)) return { ok: true, line };
   const beside = anchors.removed.get(line);

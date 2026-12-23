@@ -21,6 +21,10 @@ export interface ProviderInput {
   model?: string;
   apiKey?: string;
   protocol?: string;
+  contextWindow?: number | null;
+  maxOutputTokens?: number | null;
+  reasoning?: 'auto' | 'supported' | 'none' | null;
+  maxTokensField?: 'default' | 'max_tokens' | null;
 }
 
 export class ProviderError extends Error {
@@ -39,6 +43,10 @@ interface ProviderRow {
   model: string;
   protocol: string;
   credential_id: number | null;
+  context_window: number | null;
+  max_output_tokens: number | null;
+  reasoning: string | null;
+  max_tokens_field: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -52,6 +60,10 @@ export interface ProviderDto {
   hasApiKey: boolean;
   apiKey: string;
   isDefault: boolean;
+  contextWindow: number | null;
+  maxOutputTokens: number | null;
+  reasoning: 'auto' | 'supported' | 'none' | null;
+  maxTokensField: 'default' | 'max_tokens' | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -79,6 +91,14 @@ export function buildProviderRoutes(
     isDefault: defaultProviderId(db) === row.id,
     hasApiKey: row.credential_id !== null,
     apiKey: row.credential_id !== null ? '********' : '',
+    contextWindow: typeof row.context_window === 'number' ? row.context_window : null,
+    maxOutputTokens: typeof row.max_output_tokens === 'number' ? row.max_output_tokens : null,
+    reasoning: row.reasoning === 'auto' || row.reasoning === 'supported' || row.reasoning === 'none'
+      ? row.reasoning
+      : null,
+    maxTokensField: row.max_tokens_field === 'default' || row.max_tokens_field === 'max_tokens'
+      ? row.max_tokens_field
+      : null,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   });
@@ -116,6 +136,24 @@ export function buildProviderRoutes(
         throw new ProviderError('API 地址必须是合法的 http(s) URL');
       }
     }
+    if (input.contextWindow !== undefined && input.contextWindow !== null) {
+      if (!Number.isSafeInteger(input.contextWindow) || input.contextWindow < 2048) {
+        throw new ProviderError('上下文窗口须为至少 2048 的整数');
+      }
+    }
+    if (input.maxOutputTokens !== undefined && input.maxOutputTokens !== null) {
+      if (!Number.isSafeInteger(input.maxOutputTokens) || input.maxOutputTokens < 256) {
+        throw new ProviderError('单次最大输出须为至少 256 的整数');
+      }
+    }
+    if (input.reasoning !== undefined && input.reasoning !== null &&
+        !['auto', 'supported', 'none'].includes(input.reasoning)) {
+      throw new ProviderError('推理能力声明无效');
+    }
+    if (input.maxTokensField !== undefined && input.maxTokensField !== null &&
+        !['default', 'max_tokens'].includes(input.maxTokensField)) {
+      throw new ProviderError('输出上限参数无效');
+    }
   };
 
   const register = (app: FastifyInstance) => {
@@ -143,6 +181,14 @@ export function buildProviderRoutes(
         model: typeof raw.model === 'string' ? raw.model : '',
         apiKey: typeof raw.apiKey === 'string' ? raw.apiKey : undefined,
         protocol: typeof raw.protocol === 'string' ? raw.protocol : 'anthropic',
+        contextWindow: raw.contextWindow === null || raw.contextWindow === undefined || raw.contextWindow === '' as unknown
+          ? null : Number(raw.contextWindow),
+        maxOutputTokens: raw.maxOutputTokens === null || raw.maxOutputTokens === undefined || raw.maxOutputTokens === '' as unknown
+          ? null : Number(raw.maxOutputTokens),
+        reasoning: raw.reasoning === null || raw.reasoning === undefined || raw.reasoning === '' as unknown
+          ? null : String(raw.reasoning) as ProviderInput['reasoning'],
+        maxTokensField: raw.maxTokensField === null || raw.maxTokensField === undefined || raw.maxTokensField === '' as unknown
+          ? null : String(raw.maxTokensField) as ProviderInput['maxTokensField'],
       };
       try {
         validate(input);
@@ -158,15 +204,19 @@ export function buildProviderRoutes(
         : null;
       const info = db
         .prepare(
-          `INSERT INTO provider (name, api_base, model, protocol, credential_id)
-           VALUES (?, ?, ?, ?, ?)`
+          `INSERT INTO provider (name, api_base, model, protocol, credential_id, context_window, max_output_tokens, reasoning, max_tokens_field)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
         )
         .run(
           input.name!.trim(),
           input.apiBase!.trim(),
           input.model!.trim(),
           input.protocol ?? 'anthropic',
-          credentialId
+          credentialId,
+          input.contextWindow ?? null,
+          input.maxOutputTokens ?? null,
+          input.reasoning ?? null,
+          input.maxTokensField ?? null
         );
       return reply.code(201).send(toDto(getRow(Number(info.lastInsertRowid))!));
     });
@@ -185,6 +235,14 @@ export function buildProviderRoutes(
         model: typeof raw.model === 'string' ? raw.model : undefined,
         apiKey: typeof raw.apiKey === 'string' ? raw.apiKey : undefined,
         protocol: typeof raw.protocol === 'string' ? raw.protocol : undefined,
+        contextWindow: raw.contextWindow === undefined ? undefined
+          : (raw.contextWindow === null || raw.contextWindow === '' as unknown ? null : Number(raw.contextWindow)),
+        maxOutputTokens: raw.maxOutputTokens === undefined ? undefined
+          : (raw.maxOutputTokens === null || raw.maxOutputTokens === '' as unknown ? null : Number(raw.maxOutputTokens)),
+        reasoning: raw.reasoning === undefined ? undefined
+          : (raw.reasoning === null || raw.reasoning === '' as unknown ? null : String(raw.reasoning) as ProviderInput['reasoning']),
+        maxTokensField: raw.maxTokensField === undefined ? undefined
+          : (raw.maxTokensField === null || raw.maxTokensField === '' as unknown ? null : String(raw.maxTokensField) as ProviderInput['maxTokensField']),
       };
       try {
         validate(input, true);
@@ -205,6 +263,7 @@ export function buildProviderRoutes(
 
       db.prepare(
         `UPDATE provider SET name = ?, api_base = ?, model = ?, protocol = ?, credential_id = ?,
+           context_window = ?, max_output_tokens = ?, reasoning = ?, max_tokens_field = ?,
            updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
          WHERE id = ?`
       ).run(
@@ -213,6 +272,10 @@ export function buildProviderRoutes(
         input.model?.trim() ?? row.model,
         input.protocol ?? row.protocol ?? 'anthropic',
         credentialId,
+        input.contextWindow === undefined ? row.context_window : input.contextWindow,
+        input.maxOutputTokens === undefined ? row.max_output_tokens : input.maxOutputTokens,
+        input.reasoning === undefined ? row.reasoning : input.reasoning,
+        input.maxTokensField === undefined ? row.max_tokens_field : input.maxTokensField,
         idNum
       );
       return toDto(getRow(idNum)!);

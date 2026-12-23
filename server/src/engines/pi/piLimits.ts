@@ -1,25 +1,40 @@
 import type { PiLimits } from './contracts.js';
 
-/** Context window assumed when the engine does not declare one. */
+/** Context window assumed when neither provider, catalog nor engine declares one. */
 export const DEFAULT_CONTEXT_WINDOW = 128_000;
+/** Default completion ceiling for standard models when model capability is unknown. */
+export const DEFAULT_MAX_OUTPUT_TOKENS = 16_384;
+/** Default completion ceiling for reasoning models (thinking shares the output budget). */
+export const DEFAULT_REASONING_MAX_OUTPUT_TOKENS = 32_768;
 
 const MIN_CHUNK_BYTES = 2 * 1024;
-const MAX_MEMORY_CHARS = 20_000;
-const MAX_TOOL_CHARS = 14_000;
+const LEGACY_MAX_MEMORY_CHARS = 20_000;
+const LARGE_WINDOW_MAX_MEMORY_CHARS = 32_000;
+const LEGACY_MAX_TOOL_CHARS = 14_000;
+const LARGE_WINDOW_MAX_TOOL_CHARS = 36_000;
 const MIN_TOOL_CHARS = 3_000;
-const MAX_OUTPUT_TOKENS = 8_192;
 
-/** Leave room for line numbers, tools, subsequent conversation and the report. */
-export function piLimitsFor(contextWindow: number, chunkKiB = 0): PiLimits {
+/**
+ * Leave room for line numbers, tools, subsequent conversation and the report.
+ * Windows above 128k (e.g. 200k large models) scale toolChars up to 36,000 and
+ * memoryChars up to 32,000 to avoid excessive paging turns on large source files.
+ */
+export function piLimitsFor(
+  contextWindow: number,
+  chunkKiB = 0,
+  maxOutputTokens = DEFAULT_MAX_OUTPUT_TOKENS
+): PiLimits {
+  const outputCap = maxOutputTokens > 0 ? maxOutputTokens : DEFAULT_MAX_OUTPUT_TOKENS;
+  const largeWindow = contextWindow > DEFAULT_CONTEXT_WINDOW;
+  const maxMemory = largeWindow ? LARGE_WINDOW_MAX_MEMORY_CHARS : LEGACY_MAX_MEMORY_CHARS;
+  const maxTool = largeWindow ? LARGE_WINDOW_MAX_TOOL_CHARS : LEGACY_MAX_TOOL_CHARS;
+  const toolRatio = largeWindow ? 0.15 : 0.109375;
   return {
     contextWindow,
-    // Roughly one eighth of the window, counting 4 bytes per token.
     chunkBytes: chunkKiB ? chunkKiB * 1024 : Math.max(MIN_CHUNK_BYTES, Math.floor(contextWindow / 2)),
-    memoryChars: Math.min(MAX_MEMORY_CHARS, Math.floor(contextWindow * 0.15625)),
-    toolChars: Math.min(MAX_TOOL_CHARS, Math.max(MIN_TOOL_CHARS, Math.floor(contextWindow * 0.109375))),
-    // The window, not a share of it: a thinking model may spend most of a small
-    // window on one answer. What the prompt takes is cut per request, see completionRoom.
-    maxTokens: Math.min(MAX_OUTPUT_TOKENS, contextWindow),
+    memoryChars: Math.min(maxMemory, Math.floor(contextWindow * 0.15625)),
+    toolChars: Math.min(maxTool, Math.max(MIN_TOOL_CHARS, Math.floor(contextWindow * toolRatio))),
+    maxTokens: Math.min(outputCap, contextWindow),
   };
 }
 
@@ -42,8 +57,7 @@ export function outputOverrunLimit(maxTokens: number): number {
 
 /**
  * Largest completion for one request: the configured ceiling, or what is left
- * of the window after the prompt when that is smaller. Small local servers
- * keep generating past the end of their window and then derail.
+ * of the window after the prompt when that is smaller.
  */
 export function completionRoom(limits: PiLimits, promptTokens: number): number {
   return Math.max(0, Math.min(limits.maxTokens, limits.contextWindow - Math.ceil(promptTokens) - 256));

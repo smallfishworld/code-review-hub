@@ -23,6 +23,7 @@ export interface EffectiveMcpServer {
   transport: 'stdio' | 'http';
   config: Record<string, unknown>;
   toolAllowlist: string[] | null;
+  timeoutSec: number;
 }
 
 /** Collect the servers that apply to a repo (enabled only). */
@@ -44,6 +45,7 @@ export function collectEffectiveServers(
       transport: 'stdio' | 'http';
       config: string;
       tool_allowlist: string | null;
+      timeout_sec: number;
     };
     let config: Record<string, unknown>;
     try {
@@ -65,6 +67,7 @@ export function collectEffectiveServers(
       transport: row.transport,
       config,
       toolAllowlist: allowlist,
+      timeoutSec: typeof row.timeout_sec === 'number' && row.timeout_sec > 0 ? row.timeout_sec : 15,
     };
   });
 }
@@ -176,7 +179,8 @@ export function ensureBuiltinMemoryQuery(db: Database.Database): void {
 export function recordMcpInjection(
   db: Database.Database,
   taskId: number,
-  servers: EffectiveMcpServer[]
+  servers: EffectiveMcpServer[],
+  allowlistEnforcedByEngine = false
 ): void {
   if (servers.length === 0) return;
   const insert = db.prepare(
@@ -187,8 +191,10 @@ export function recordMcpInjection(
   const tx = db.transaction(() => {
     for (const s of servers) {
       // ocr's config-inject cannot filter tools per-call: a non-empty
-      // allowlist stays visible in the audit as NOT enforced.
-      insert.run(taskId, s.id, s.name, s.toolAllowlist && s.toolAllowlist.length > 0 ? 0 : 1);
+      // allowlist stays visible in the audit as NOT enforced. Engines that
+      // bridge MCP natively (pi / pi-cli) enforce the allowlist per tool call.
+      const enforced = allowlistEnforcedByEngine || !(s.toolAllowlist && s.toolAllowlist.length > 0);
+      insert.run(taskId, s.id, s.name, enforced ? 1 : 0);
     }
   });
   tx();

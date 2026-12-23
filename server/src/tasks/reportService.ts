@@ -210,7 +210,7 @@ export class ReportService {
       const engine = this.db.prepare(
         'SELECT e.name, e.kind FROM task t JOIN engine e ON e.id = t.engine_id WHERE t.id = ?'
       ).get(taskId) as { name: string; kind: string } | undefined;
-      if (engine?.kind === 'pi') {
+      if (engine?.kind === 'pi' || engine?.kind === 'pi-cli') {
         return this.indexNormalizedReport(taskId, {
           ...validatePiReport(JSON.parse(raw)), rawPath, engineName: engine.name,
         });

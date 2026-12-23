@@ -227,7 +227,7 @@ describe('Pi runtime model declarations', () => {
   it('switches to max_tokens for servers that ignore max_completion_tokens', async () => {
     const mock = await startMock([{ tool: { name: 'submit_review', args: submit } }]);
     await runPiReview(input(mock.apiBase, { maxTokensField: 'max_tokens' }), new AbortController().signal);
-    expect(mock.bodies[0]).toMatchObject({ max_tokens: 8192 });
+    expect(mock.bodies[0]).toMatchObject({ max_tokens: 16_384 });
     expect(mock.bodies[0]).not.toHaveProperty('max_completion_tokens');
   });
 

@@ -195,20 +195,34 @@ export class TaskQueue extends EventEmitter {
     let engineId: number | null = null;
     let engineSelectionError: string | null = null;
     let isPi = false;
+    let usesLocalPiCreds = false;
     try {
       const { row } = resolveEngineForRepo(this.db, repoId, monitorRuleId);
       engineId = row.id;
-      isPi = row.kind === 'pi';
+      if (row.kind === 'pi') {
+        isPi = true;
+      } else if (row.kind === 'pi-cli') {
+        let credMode: string | undefined;
+        try {
+          credMode = (JSON.parse(row.config) as { credentialMode?: string }).credentialMode;
+        } catch {
+          credMode = undefined;
+        }
+        usesLocalPiCreds = credMode === 'local-pi';
+        isPi = !usesLocalPiCreds;
+      }
     } catch (err) {
       engineSelectionError = err instanceof Error ? err.message : String(err);
     }
     // Preserve the pool assignment for legacy tasks, including those with an
     // engine selection error. Pi additionally pins the inherited global model.
     let provider = null;
-    try {
-      provider = isPi ? pickPiProvider(this.db, repoId) : pickProviderForTask(this.db, repoId);
-    } catch (err) {
-      engineSelectionError ??= err instanceof Error ? err.message : String(err);
+    if (!usesLocalPiCreds) {
+      try {
+        provider = isPi ? pickPiProvider(this.db, repoId) : pickProviderForTask(this.db, repoId);
+      } catch (err) {
+        engineSelectionError ??= err instanceof Error ? err.message : String(err);
+      }
     }
     const info = this.db
       .prepare(

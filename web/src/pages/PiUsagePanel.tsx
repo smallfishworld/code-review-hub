@@ -7,11 +7,16 @@ const metrics = [
   'succeeded', 'failed', 'rate', 'exhausted',
   'min', 'avg', 'p95', 'max',
   'turns', 'toolCalls', 'rejected', 'repeated',
+  'truncated', 'compactions', 'inSessionRetries',
   'inputTokens', 'outputTokens', 'totalTokens', 'avgTokens',
 ] as const;
 type Metric = typeof metrics[number];
 type Usage = Record<Exclude<Metric, 'rate' | 'totalTokens' | 'avgTokens' | 'min' | 'avg' | 'p95' | 'max'>, number>
   & Record<'min' | 'avg' | 'p95' | 'max', number | null>;
+
+function metricLabelKey(key: Metric): string {
+  return key === 'truncated' ? 'piUsage.truncatedOutputs' : `piUsage.${key}`;
+}
 
 function metricText(stats: Usage, key: Metric) {
   const tasks = stats.succeeded + stats.failed;
@@ -32,12 +37,14 @@ export function PiUsagePanel({ engines }: { engines: Engine[] }) {
   const [selected, setSelected] = useState(engines[0].id);
   const [days, setDays] = useState(30);
   const engine = engines.find((item) => item.id === selected) ?? engines[0];
-  const limit = engine.config && 'maxTurns' in engine.config ? engine.config.maxTurns : '—';
+  const limit = engine.config && 'maxTurns' in engine.config ? engine.config.maxTurns : null;
   return (
     <section className="pi-usage" aria-labelledby="pi-usage-title">
       <div className="card-head">
         <h2 id="pi-usage-title">{t('piUsage.title')}</h2>
-        <span className="tag">{t('piUsage.current', { n: limit })}</span>
+        <span className="tag">
+          {limit === 0 || limit === null ? t('piUsage.unlimited') : t('piUsage.current', { n: limit })}
+        </span>
       </div>
       <UsageResults key={`${engine.id}-${days}`} engineId={engine.id} days={days}
         controls={
@@ -81,7 +88,7 @@ function UsageResults({ engineId, days, controls }: { engineId: number; days: nu
             <div className="stat-grid">
               {metrics.map((key) => (
                 <div className="stat" key={key}>
-                  <span className="stat-label">{t(`piUsage.${key}`)}</span>
+                  <span className="stat-label">{t(metricLabelKey(key) as Parameters<typeof t>[0])}</span>
                   <span className="stat-value">{metricText(stats, key)}</span>
                 </div>
               ))}

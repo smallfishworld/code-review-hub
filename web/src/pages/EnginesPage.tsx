@@ -1,29 +1,44 @@
 import { PiUsagePanel } from './PiUsagePanel';
 import { TableWindow } from '../components/TableWindow';
 import { Fragment, useState } from 'react';
-import { api, type Engine, type OcrConfig, type PiConfig, type Provider } from '../api/client';
+import { api, type Engine, type OcrConfig, type PiCliConfig, type PiConfig, type Provider } from '../api/client';
 import { errorText, useApi, usePageTitle } from '../api/hooks';
 import { useConfirm } from '../components/ConfirmDialog';
 import { useFlash } from '../components/Toast';
 import { useI18n } from '../i18n';
 
-const KIND_VALUES = ['ocr', 'pi', 'claude-code', 'codex', 'custom-http', 'custom-script'] as const;
+const KIND_VALUES = ['ocr', 'pi', 'pi-cli', 'claude-code', 'codex', 'custom-http', 'custom-script'] as const;
 const DEFAULT_PI: PiConfig = {
+  mode: 'autonomous',
   language: '简体中文',
   thinkingLevel: 'medium',
-  maxTurns: 500,
+  maxTurns: 200,
   tokenBudget: 0,
   timeoutSec: 3600,
   useMemory: true,
   instructions: '',
   reasoning: 'auto',
   contextWindow: 128000,
-  unreviewable: 'fail',
+  maxOutputTokens: 0,
+  unreviewable: 'skip',
   largeHunks: 'split',
   maxChunks: 100,
   maxPatchKiB: 3200,
   chunkKiB: 0,
   maxTokensField: 'default',
+  ignorePatterns: [],
+};
+const DEFAULT_PI_CLI: PiCliConfig = {
+  language: '简体中文',
+  thinkingLevel: 'medium',
+  timeoutSec: 3600,
+  useMemory: true,
+  instructions: '',
+  unreviewable: 'skip',
+  maxPatchKiB: 3200,
+  credentialMode: 'hub-provider',
+  piBin: '',
+  ignorePatterns: [],
 };
 const DEFAULT_OCR: OcrConfig = { concurrency: 8, llmMaxConcurrency: 4 };
 
@@ -39,16 +54,18 @@ export function EnginesPage() {
   const [busy, setBusy] = useState(false);
   const [editing, setEditing] = useState<number | null>(null);
   const [config, setConfig] = useState<PiConfig>(DEFAULT_PI);
+  const [piCliConfig, setPiCliConfig] = useState<PiCliConfig>(DEFAULT_PI_CLI);
   const [ocrConfig, setOcrConfig] = useState<OcrConfig>(DEFAULT_OCR);
   const [testState, setTestState] = useState<Record<number, string>>({});
   const [testProviderId, setTestProviderId] = useState('');
   const [testingId, setTestingId] = useState<number | null>(null);
-  const hasPiEngine = Boolean(engines.data?.some((engine) => engine.kind === 'pi'));
+  const hasPiEngine = Boolean(engines.data?.some((engine) => engine.kind === 'pi' || engine.kind === 'pi-cli'));
   const resetForm = () => {
     setEditing(null);
     setName('');
     setKind('ocr');
     setConfig(DEFAULT_PI);
+    setPiCliConfig(DEFAULT_PI_CLI);
     setOcrConfig(DEFAULT_OCR);
   };
 
@@ -57,14 +74,16 @@ export function EnginesPage() {
       ? t('engines.kind.ocr')
       : value === 'pi'
         ? t('engines.kind.pi')
-        : t('engines.kind.unimplemented', { kind: value });
+        : value === 'pi-cli'
+          ? t('engines.kind.piCli')
+          : t('engines.kind.unimplemented', { kind: value });
 
   const create = async (e: React.FormEvent) => {
     e.preventDefault();
     setBusy(true);
     try {
       // Each kind carries only its own settings shape.
-      const settings = kind === 'pi' ? config : kind === 'ocr' ? ocrConfig : undefined;
+      const settings = kind === 'pi' ? config : kind === 'pi-cli' ? piCliConfig : kind === 'ocr' ? ocrConfig : undefined;
       const payload = { name: name.trim(), kind, ...(settings ? { config: settings } : {}) };
       if (editing === null) await api.post('/api/engines', payload);
       else await api.put(`/api/engines/${editing}`, payload);
@@ -82,8 +101,9 @@ export function EnginesPage() {
     setEditing(eng.id);
     setName(eng.name);
     setKind(eng.kind);
-    setConfig({ ...DEFAULT_PI, ...(eng.kind === 'pi' ? eng.config : {}) });
-    setOcrConfig({ ...DEFAULT_OCR, ...(eng.kind === 'ocr' ? eng.config : {}) });
+    setConfig({ ...DEFAULT_PI, mode: 'legacy-chunk', ...(eng.kind === 'pi' ? (eng.config as Partial<PiConfig>) : {}) });
+    setPiCliConfig({ ...DEFAULT_PI_CLI, ...(eng.kind === 'pi-cli' ? (eng.config as Partial<PiCliConfig>) : {}) });
+    setOcrConfig({ ...DEFAULT_OCR, ...(eng.kind === 'ocr' ? (eng.config as Partial<OcrConfig>) : {}) });
   };
 
   const test = async (eng: Engine) => {
@@ -190,6 +210,26 @@ export function EnginesPage() {
             </div>
             {kind === 'pi' && (
               <>
+                <label>
+                  {t('engines.pi.mode')}
+                  <select
+                    value={config.mode}
+                    onChange={(e) => {
+                      const nextMode = e.target.value as PiConfig['mode'];
+                      setConfig({
+                        ...config,
+                        mode: nextMode,
+                        maxTurns: nextMode === 'legacy-chunk' && config.maxTurns < 1 ? 500 : config.maxTurns,
+                      });
+                    }}
+                  >
+                    <option value="autonomous">{t('engines.pi.modeAutonomous')}</option>
+                    <option value="legacy-chunk">{t('engines.pi.modeLegacy')}</option>
+                  </select>
+                </label>
+                {config.mode === 'autonomous' && (
+                  <p className="muted small">{t('engines.pi.autonomousHint')}</p>
+                )}
                 <div className="two-col">
                   <label>
                     {t('engines.pi.language')}
@@ -214,10 +254,10 @@ export function EnginesPage() {
                     </select>
                   </label>
                   <label>
-                    {t('engines.pi.maxTurns')}
+                    {t(config.mode === 'autonomous' ? 'engines.pi.maxTurnsAutonomous' : 'engines.pi.maxTurns')}
                     <input
                       type="number"
-                      min={1}
+                      min={config.mode === 'autonomous' ? 0 : 1}
                       value={config.maxTurns}
                       onChange={(e) => setConfig({ ...config, maxTurns: Number(e.target.value) })}
                     />
@@ -256,6 +296,15 @@ export function EnginesPage() {
                     />
                   </label>
                   <label>
+                    {t('engines.pi.maxOutputTokens')}
+                    <input
+                      type="number"
+                      min={0}
+                      value={config.maxOutputTokens}
+                      onChange={(e) => setConfig({ ...config, maxOutputTokens: Number(e.target.value) })}
+                    />
+                  </label>
+                  <label>
                     {t('engines.pi.unreviewable')}
                     <select
                       value={config.unreviewable}
@@ -263,26 +312,9 @@ export function EnginesPage() {
                         setConfig({ ...config, unreviewable: e.target.value as PiConfig['unreviewable'] })
                       }
                     >
-                      <option value="fail">{t('engines.pi.unreviewableFail')}</option>
                       <option value="skip">{t('engines.pi.unreviewableSkip')}</option>
+                      <option value="fail">{t('engines.pi.unreviewableFail')}</option>
                     </select>
-                  </label>
-                  <label>
-                    {t('engines.pi.largeHunks')}
-                    <select
-                      value={config.largeHunks}
-                      onChange={(e) =>
-                        setConfig({ ...config, largeHunks: e.target.value as PiConfig['largeHunks'] })
-                      }
-                    >
-                      <option value="fail">{t('engines.pi.largeHunksFail')}</option>
-                      <option value="split">{t('engines.pi.largeHunksSplit')}</option>
-                    </select>
-                  </label>
-                  <label>
-                    {t('engines.pi.maxChunks')}
-                    <input type="number" min={1} required value={config.maxChunks}
-                      onChange={(e) => setConfig({ ...config, maxChunks: Number(e.target.value) })} />
                   </label>
                   <label>
                     {t('engines.pi.maxPatchKiB')}
@@ -306,16 +338,54 @@ export function EnginesPage() {
                     <input type="number" min={0} value={config.tokenBudget}
                       onChange={(e) => setConfig({ ...config, tokenBudget: Number(e.target.value) })} />
                   </label>
+                  {config.mode === 'legacy-chunk' && (
+                    <>
+                      <label>
+                        {t('engines.pi.largeHunks')}
+                        <select
+                          value={config.largeHunks}
+                          onChange={(e) =>
+                            setConfig({ ...config, largeHunks: e.target.value as PiConfig['largeHunks'] })
+                          }
+                        >
+                          <option value="fail">{t('engines.pi.largeHunksFail')}</option>
+                          <option value="split">{t('engines.pi.largeHunksSplit')}</option>
+                        </select>
+                      </label>
+                      <label>
+                        {t('engines.pi.maxChunks')}
+                        <input type="number" min={1} required value={config.maxChunks}
+                          onChange={(e) => setConfig({ ...config, maxChunks: Number(e.target.value) })} />
+                      </label>
+                      <label>
+                        {t('engines.pi.chunkKiB')}
+                        <input type="number" min={0} required value={config.chunkKiB}
+                          onChange={(e) => setConfig({ ...config, chunkKiB: Number(e.target.value) })} />
+                      </label>
+                    </>
+                  )}
                 </div>
-                <label>
-                  {t('engines.pi.chunkKiB')}
-                  <input type="number" min={0} required value={config.chunkKiB}
-                    onChange={(e) => setConfig({ ...config, chunkKiB: Number(e.target.value) })} />
-                </label>
-                <p className="muted small">{t('engines.pi.chunkHint', {
-                  size: config.chunkKiB || Number((Math.max(2048, Math.floor(config.contextWindow / 2)) / 1024).toFixed(2)),
-                  count: Math.min(config.maxTurns, config.maxChunks),
-                })}</p>
+                {config.mode === 'autonomous' && (
+                  <label>
+                    {t('engines.pi.ignorePatterns')}
+                    <input
+                      value={config.ignorePatterns.join(', ')}
+                      placeholder="*.pb.go, dist/**"
+                      onChange={(e) =>
+                        setConfig({
+                          ...config,
+                          ignorePatterns: e.target.value.split(',').map((s) => s.trim()).filter(Boolean),
+                        })
+                      }
+                    />
+                  </label>
+                )}
+                {config.mode === 'legacy-chunk' && (
+                  <p className="muted small">{t('engines.pi.chunkHint', {
+                    size: config.chunkKiB || Number((Math.max(2048, Math.floor(config.contextWindow / 2)) / 1024).toFixed(2)),
+                    count: Math.min(config.maxTurns, config.maxChunks),
+                  })}</p>
+                )}
                 <p className="muted small">{t('engines.pi.budgetHint')}</p>
                 <p className="muted small">{t('engines.pi.localHint')}</p>
                 <label className="checkbox">
@@ -332,6 +402,115 @@ export function EnginesPage() {
                     rows={5}
                     value={config.instructions}
                     onChange={(e) => setConfig({ ...config, instructions: e.target.value })}
+                  />
+                </label>
+              </>
+            )}
+            {kind === 'pi-cli' && (
+              <>
+                <p className="muted small">{t('engines.piCli.hint')}</p>
+                <div className="two-col">
+                  <label>
+                    {t('engines.pi.language')}
+                    <input
+                      value={piCliConfig.language}
+                      onChange={(e) => setPiCliConfig({ ...piCliConfig, language: e.target.value })}
+                      required
+                    />
+                  </label>
+                  <label>
+                    {t('engines.pi.thinking')}
+                    <select
+                      value={piCliConfig.thinkingLevel}
+                      onChange={(e) =>
+                        setPiCliConfig({ ...piCliConfig, thinkingLevel: e.target.value as PiCliConfig['thinkingLevel'] })
+                      }
+                    >
+                      <option value="off">off</option>
+                      <option value="low">low</option>
+                      <option value="medium">medium</option>
+                      <option value="high">high</option>
+                    </select>
+                  </label>
+                  <label>
+                    {t('engines.piCli.credentialMode')}
+                    <select
+                      value={piCliConfig.credentialMode}
+                      onChange={(e) =>
+                        setPiCliConfig({ ...piCliConfig, credentialMode: e.target.value as PiCliConfig['credentialMode'] })
+                      }
+                    >
+                      <option value="hub-provider">{t('engines.piCli.credHub')}</option>
+                      <option value="local-pi">{t('engines.piCli.credLocal')}</option>
+                    </select>
+                  </label>
+                  <label>
+                    {t('engines.pi.timeout')}
+                    <input
+                      type="number"
+                      min={30}
+                      value={piCliConfig.timeoutSec}
+                      onChange={(e) => setPiCliConfig({ ...piCliConfig, timeoutSec: Number(e.target.value) })}
+                    />
+                  </label>
+                  <label>
+                    {t('engines.pi.unreviewable')}
+                    <select
+                      value={piCliConfig.unreviewable}
+                      onChange={(e) =>
+                        setPiCliConfig({ ...piCliConfig, unreviewable: e.target.value as PiCliConfig['unreviewable'] })
+                      }
+                    >
+                      <option value="skip">{t('engines.pi.unreviewableSkip')}</option>
+                      <option value="fail">{t('engines.pi.unreviewableFail')}</option>
+                    </select>
+                  </label>
+                  <label>
+                    {t('engines.pi.maxPatchKiB')}
+                    <input
+                      type="number"
+                      min={1}
+                      required
+                      value={piCliConfig.maxPatchKiB}
+                      onChange={(e) => setPiCliConfig({ ...piCliConfig, maxPatchKiB: Number(e.target.value) })}
+                    />
+                  </label>
+                </div>
+                <label>
+                  {t('engines.piCli.piBin')}
+                  <input
+                    value={piCliConfig.piBin}
+                    placeholder="pi"
+                    onChange={(e) => setPiCliConfig({ ...piCliConfig, piBin: e.target.value })}
+                  />
+                </label>
+                <label>
+                  {t('engines.pi.ignorePatterns')}
+                  <input
+                    value={piCliConfig.ignorePatterns.join(', ')}
+                    placeholder="*.pb.go, dist/**"
+                    onChange={(e) =>
+                      setPiCliConfig({
+                        ...piCliConfig,
+                        ignorePatterns: e.target.value.split(',').map((s) => s.trim()).filter(Boolean),
+                      })
+                    }
+                  />
+                </label>
+                <label className="checkbox">
+                  <input
+                    type="checkbox"
+                    checked={piCliConfig.useMemory}
+                    onChange={(e) => setPiCliConfig({ ...piCliConfig, useMemory: e.target.checked })}
+                  />
+                  {t('engines.pi.useMemory')}
+                </label>
+                <label>
+                  {t('engines.pi.instructions')}
+                  <textarea
+                    rows={5}
+                    value={piCliConfig.instructions}
+                    onChange={(e) => setPiCliConfig({ ...piCliConfig, instructions: e.target.value })}
                   />
                 </label>
               </>
@@ -433,7 +612,13 @@ export function EnginesPage() {
                             </span>
                           )}
                         </td>
-                        <td className="small">{eng.kind === 'pi' ? 'Pi Agent' : eng.kind}</td>
+                        <td className="small">
+                          {eng.kind === 'pi'
+                            ? t('engines.kind.pi')
+                            : eng.kind === 'pi-cli'
+                              ? t('engines.kind.piCli')
+                              : eng.kind}
+                        </td>
                         <td className="small">
                           {eng.capabilities ? (
                             <>
@@ -469,12 +654,12 @@ export function EnginesPage() {
                                 </span>
                               </button>
                             )}
-                            {(eng.kind === 'ocr' || eng.kind === 'pi') && (
+                            {(eng.kind === 'ocr' || eng.kind === 'pi' || eng.kind === 'pi-cli') && (
                               <button type="button" className="link" onClick={() => edit(eng)}>
                                 {t('common.edit')}
                               </button>
                             )}
-                            {eng.kind === 'pi' && (
+                            {(eng.kind === 'pi' || eng.kind === 'pi-cli') && (
                               <button
                                 type="button"
                                 className="link"
@@ -483,7 +668,7 @@ export function EnginesPage() {
                               >
                                 {testingId === eng.id
                                   ? t('engines.test.pending')
-                                  : t('engines.test.button')}
+                                  : t(eng.kind === 'pi-cli' ? 'engines.piCli.testButton' : 'engines.test.button')}
                               </button>
                             )}
                             <button
@@ -513,7 +698,7 @@ export function EnginesPage() {
             </TableWindow>
           )}
           {hasPiEngine && (
-            <PiUsagePanel engines={engines.data!.filter((eng) => eng.kind === 'pi')} />
+            <PiUsagePanel engines={engines.data!.filter((eng) => eng.kind === 'pi' || eng.kind === 'pi-cli')} />
           )}
         </section>
       </div>

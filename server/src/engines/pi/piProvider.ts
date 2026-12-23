@@ -2,12 +2,14 @@ import { createModels, createProvider } from '@earendil-works/pi-ai';
 import type { Api, Model, Models, ProviderStreams } from '@earendil-works/pi-ai';
 import type { OcrProviderSettings } from '../../providers/ocrProviderConfig.js';
 import type { PiConfig } from './contracts.js';
+import { resolveModelCapabilities, type ResolvedModelCapabilities } from './piModelCatalog.js';
 
 export interface PiModelRuntime {
   models: Models;
   model: Model<Api>;
   fetch: typeof globalThis.fetch;
   supportsReasoning: boolean;
+  capabilities: ResolvedModelCapabilities;
 }
 
 export interface PiProviderUrls {
@@ -50,16 +52,12 @@ export function normalizePiProviderUrls(apiBase: string, protocol: OcrProviderSe
   return { endpoint, sdkBaseUrl: endpoint.slice(0, -route.length), rewriteAnthropicPath: false };
 }
 
-function supportsReasoning(settings: OcrProviderSettings): boolean {
-  const model = settings.model.toLowerCase();
-  if (settings.protocol === 'anthropic') return /claude-(?:3-7|4|[5-9]\d?)/.test(model);
-  return /(?:^|[^a-z0-9])o(?:1|3|4)(?:[-._]|$)|\bgpt-5(?:[-._]|$)|deepseek.*r1|\bqwq\b|qwen.*thinking/.test(model);
-}
-
-/** Engine-level declarations about the selected model; either may be omitted. */
+/** Engine-level declarations about the selected model; any may be omitted. */
 export interface PiModelOptions {
   reasoning: PiConfig['reasoning'];
   maxTokensField: PiConfig['maxTokensField'];
+  contextWindow: PiConfig['contextWindow'];
+  maxOutputTokens: PiConfig['maxOutputTokens'];
 }
 
 function createFetch(endpoint: string, rewriteAnthropicPath: boolean): typeof globalThis.fetch {
@@ -132,30 +130,24 @@ export async function createPiModelRuntime(
     throw new Error(`Unsupported Pi provider protocol: ${String(settings.protocol)}`);
   }
 
-  // An explicit declaration wins over the name heuristic.
-  const reasoning = options.reasoning === 'none'
-    ? false
-    : options.reasoning === 'supported' ? true : supportsReasoning(settings);
+  const capabilities = resolveModelCapabilities(settings, options);
   const model: Model<Api> = {
     id: settings.model.trim(),
     name: settings.model.trim(),
     api: apiId,
     provider: providerId,
     baseUrl: urls.sdkBaseUrl,
-    reasoning,
-    // Only a declaration turns "off" into a wire value: some OpenAI reasoning
-    // models reject `none`, so name-matched models keep the V1 behaviour.
-    ...(options.reasoning === 'supported' ? { thinkingLevelMap: { off: 'none' } } : {}),
+    reasoning: capabilities.reasoning,
+    // Only an explicit declaration turns "off" into a wire value: some OpenAI reasoning
+    // models reject `none`, so auto-detected models omit the field when off.
+    ...(capabilities.explicitReasoning ? { thinkingLevelMap: { off: 'none' } } : {}),
     input: ['text'],
     cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-    // Not the declared window: the SDK keeps a fixed 4096-token margin, which
-    // would leave a small local model no completion at all. Each request gets
-    // its limit from the declared window instead (see completionRoom).
-    contextWindow: 128_000,
-    maxTokens: 8_192,
+    contextWindow: Math.max(capabilities.contextWindow, 128_000),
+    maxTokens: capabilities.maxOutputTokens,
   };
   // Ollama-like servers ignore max_completion_tokens and then never stop generating.
-  if (settings.protocol === 'openai' && options.maxTokensField === 'max_tokens') {
+  if (settings.protocol === 'openai' && capabilities.maxTokensField === 'max_tokens') {
     Object.assign(model, { compat: { maxTokensField: 'max_tokens' } });
   }
 
@@ -187,5 +179,6 @@ export async function createPiModelRuntime(
     model,
     fetch: createFetch(urls.endpoint, urls.rewriteAnthropicPath),
     supportsReasoning: model.reasoning,
+    capabilities,
   };
 }

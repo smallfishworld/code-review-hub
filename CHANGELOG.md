@@ -5,6 +5,24 @@ When preparing a new release, add a `## [X.Y.Z] - YYYY-MM-DD` section with `### 
 
 ---
 
+## [0.3.0] - 2026-12-23
+
+### English
+
+- **Built-in Pi Autonomous Review (`mode: 'autonomous'`)**: Added node-level diff indexing with progressive `get_diff` pagination, incremental `record_issue` drafting, coverage tracking, plain-text JSON fallback, JSONL trace logging, and in-session transient retries. Existing engines keep `legacy-chunk` compatibility while new UI engines default to `autonomous`.
+- **Unbundled Local Pi CLI Engine (`pi-cli`)**: Added Track 2 support for a user-installed local `pi` CLI (`@earendil-works/pi-coding-agent`) running via RPC with isolated `PI_CODING_AGENT_DIR`, Hub-managed or local-Pi credential modes, adaptive compaction `settings.json`, live draft/coverage state syncing, and zero extra bundle weight.
+- **Generic MCP Integration (`stdio` & Streamable `http`)**: Enabled `config-inject` MCP support for both `pi` and `pi-cli` engines with per-call tool allowlist enforcement, persisted call/failure stats, worker `PATH` inheritance, and graceful child-process tree cleanup on cancellation.
+- **200k Model & Large-Repository Hardening**: Added DB migration v23 for per-provider model capabilities (`context_window`, `max_output_tokens`, `reasoning`, `max_tokens_field`). Added turn-based Level-2 compaction (preserving parallel tool results and disabling reasoning on summaries), `.codegraph-crh-*` directory isolation, build-dir noise skipping and ReDoS protection in `search_code`, Git pre-filtering for huge lockfiles, zero-duplicate IPC diff payloads, lazy out-of-hunk line counting, adaptive 200k tool/inline thresholds, partial-coverage finding preservation with disclosure, quoted Git/CRLF SVN header parsing, and stall-detector tolerance for parallel turns.
+
+### 简体中文
+
+- **内置 Pi 自主评审模式（`mode: 'autonomous'`）**：新增节点级 Diff 索引与 `get_diff` 分段读取、`record_issue` 增量草稿记录、覆盖率校验、纯文本 JSON 兜底、JSONL 诊断轨迹以及会话内瞬态重试。存量引擎保持 `legacy-chunk` 兼容，Web UI 新建引擎默认启用自主评审。
+- **未打包本机 Pi CLI 引擎（`pi-cli`）**：新增双轨中的第二轨道，支持通过 RPC 调用本机已安装的 `pi` CLI（`@earendil-works/pi-coding-agent`），不增加离线包体积；支持隔离 `PI_CODING_AGENT_DIR`、Hub 托管 / 本机凭据双模式、自适应压缩 `settings.json` 以及草稿/覆盖率状态实时同步。
+- **通用 MCP 接入（`stdio` 与 Streamable `http`）**：为内置 `pi` 与 `pi-cli` 引擎同时开启 MCP 工具注入，支持按调用强制校验工具白名单、持久化调用与失败统计、Worker 继承 `PATH` 解析本地命令，以及取消任务时优雅回收 stdio MCP 进程树。
+- **200k 大模型与大型工程深度加固**：新增数据库迁移 v23 以支持 Provider 级模型能力配置（`context_window`、`max_output_tokens`、`reasoning`、`max_tokens_field`）；实现按完整轮次切分的二级压缩（保留并行工具结果并关闭摘要推理）、`.codegraph-crh-*` 临时目录隔离、`search_code` 构建噪音目录跳过与 ReDoS 防护、Git 大体积锁文件前置过滤、IPC 零重复拷贝与惰性行号统计、200k 自适应工具/内联阈值、部分覆盖时保留已确认缺陷并披露提示、Git 引号路径/CRLF SVN 头解析以及并发多工具停滞熔断容错。
+
+---
+
 ## [0.2.10] - 2026-12-23
 
 ### English

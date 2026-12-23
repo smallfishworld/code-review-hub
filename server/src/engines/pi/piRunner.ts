@@ -8,10 +8,13 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import type { TaskSpawnHandler } from '../../tasks/taskQueue.js';
 import type { EngineProbe } from '../types.js';
 import type { PiJob, PiReply, PiStats } from './contracts.js';
+import { scrubPiError } from './piRuntime.js';
 
 const fromSource = import.meta.url.endsWith('.ts');
 const workerPath = fileURLToPath(new URL(fromSource ? './piWorker.ts' : './piWorker.js', import.meta.url));
 const localRequire = createRequire(import.meta.url);
+const MAX_STDERR_CHARS = 4_096;
+const KILL_GRACE_MS = 1_500;
 
 export function probePi(): EngineProbe {
   try {
@@ -27,15 +30,21 @@ export function probePi(): EngineProbe {
 
 function workerEnv(home: string): NodeJS.ProcessEnv {
   // Never inherit the server's secrets, model keys, git helpers or NODE_OPTIONS.
+  // PATH and PATHEXT are preserved so user-configured stdio MCP commands (npx, uvx, python3) resolve.
   const env: NodeJS.ProcessEnv = { HOME: home, USERPROFILE: home, APPDATA: home, LOCALAPPDATA: home };
-  for (const key of ['SystemRoot', 'WINDIR', 'TEMP', 'TMP', 'TMPDIR', 'LANG', 'NODE_EXTRA_CA_CERTS']) {
+  for (const key of ['PATH', 'PATHEXT', 'SystemRoot', 'WINDIR', 'TEMP', 'TMP', 'TMPDIR', 'LANG', 'NODE_EXTRA_CA_CERTS', 'VITEST']) {
     if (process.env[key]) env[key] = process.env[key];
   }
   return env;
 }
 
 /** Isolate the agent from the service and await process exit before releasing the slot. */
-export async function runPiJob(job: PiJob, signal: AbortSignal | undefined, onSpawn: TaskSpawnHandler, onProgress?: (stats: PiStats) => void): Promise<PiReply> {
+export async function runPiJob(
+  job: PiJob,
+  signal: AbortSignal | undefined,
+  onSpawn: TaskSpawnHandler,
+  onProgress?: (stats: PiStats) => void
+): Promise<PiReply> {
   signal?.throwIfAborted();
   const home = mkdtempSync(join(tmpdir(), 'crh-pi-'));
   try {
@@ -44,22 +53,42 @@ export async function runPiJob(job: PiJob, signal: AbortSignal | undefined, onSp
         cwd: home,
         env: workerEnv(home),
         execArgv: fromSource ? ['--import', pathToFileURL(localRequire.resolve('tsx')).href] : [],
-        stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
+        stdio: ['ignore', 'ignore', 'pipe', 'ipc'],
       });
+      let stderrTail = '';
+      child.stderr?.setEncoding('utf8');
+      child.stderr?.on('data', (chunk: string) => {
+        stderrTail = (stderrTail + chunk).slice(-MAX_STDERR_CHARS);
+      });
+
       let response: PiReply | undefined;
+      let forceKillTimer: ReturnType<typeof setTimeout> | undefined;
       const stop = (error: string) => {
-        response = { ok: false, error, retryable: false };
-        child.kill('SIGKILL');
+        if (!response) response = { ok: false, error, retryable: false };
+        // Give the worker a brief window to run `finally { mcpSession.dispose() }`
+        // and reap its stdio MCP child processes before sending SIGKILL.
+        try {
+          if (child.connected) child.send({ type: 'abort' });
+          child.kill('SIGTERM');
+        } catch {
+          /* ignore */
+        }
+        if (!forceKillTimer) {
+          forceKillTimer = setTimeout(() => {
+            try { child.kill('SIGKILL'); } catch { /* ignore */ }
+          }, KILL_GRACE_MS);
+        }
       };
       const cancel = () => stop('Pi 评审已取消');
       const clearDeadline = startPiTimer(job.config.timeoutSec, () => stop('Pi 评审超时'));
       const cleanup = () => {
         clearDeadline();
+        if (forceKillTimer) clearTimeout(forceKillTimer);
         signal?.removeEventListener('abort', cancel);
       };
       child.once('error', (err) => {
         cleanup();
-        child.kill('SIGKILL');
+        try { child.kill('SIGKILL'); } catch { /* ignore */ }
         reject(new Error('无法启动 Pi 评审进程', { cause: err }));
       });
       child.on('message', (message: PiReply | { progress: PiStats }) => {
@@ -69,8 +98,17 @@ export async function runPiJob(job: PiJob, signal: AbortSignal | undefined, onSp
       });
       child.once('exit', (code, cause) => {
         cleanup();
-        if (response && (!response.ok || code === 0)) resolve(response);
-        else resolve({ ok: false, retryable: false, error: `Pi 评审进程异常退出 (${cause ?? code})` });
+        if (response && (!response.ok || code === 0)) {
+          resolve(response);
+          return;
+        }
+        const cleanedStderr = scrubPiError(stderrTail.trim(), job.provider.apiKey);
+        const detail = cleanedStderr ? ` — ${cleanedStderr.split('\n').slice(-4).join(' | ').slice(0, 400)}` : '';
+        resolve({
+          ok: false,
+          retryable: false,
+          error: `Pi 评审进程异常退出 (${cause ?? code})${detail}`,
+        });
       });
       signal?.addEventListener('abort', cancel, { once: true });
       onSpawn({ kill: cancel });

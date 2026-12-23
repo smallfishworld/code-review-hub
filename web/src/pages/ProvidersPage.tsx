@@ -12,6 +12,10 @@ interface FormState {
   model: string;
   apiKey: string;
   protocol: string;
+  contextWindow: string;
+  maxOutputTokens: string;
+  reasoning: string;
+  maxTokensField: string;
 }
 
 /** Outcome of a connectivity test, kept per provider row. */
@@ -26,6 +30,10 @@ const empty: FormState = {
   model: '',
   apiKey: '',
   protocol: 'anthropic',
+  contextWindow: '',
+  maxOutputTokens: '',
+  reasoning: '',
+  maxTokensField: '',
 };
 
 const PROTOCOLS = [
@@ -61,6 +69,10 @@ export function ProvidersPage() {
       model: p.model,
       apiKey: '',
       protocol: p.protocol || 'anthropic',
+      contextWindow: p.contextWindow ? String(p.contextWindow) : '',
+      maxOutputTokens: p.maxOutputTokens ? String(p.maxOutputTokens) : '',
+      reasoning: p.reasoning ?? '',
+      maxTokensField: p.maxTokensField ?? '',
     });
   };
 
@@ -73,6 +85,10 @@ export function ProvidersPage() {
       model: form.model.trim(),
       apiKey: form.apiKey || undefined,
       protocol: form.protocol,
+      contextWindow: form.contextWindow.trim() ? Number(form.contextWindow.trim()) : null,
+      maxOutputTokens: form.maxOutputTokens.trim() ? Number(form.maxOutputTokens.trim()) : null,
+      reasoning: form.reasoning || null,
+      maxTokensField: form.maxTokensField || null,
     };
     try {
       if (editingId === null) {
@@ -214,6 +230,50 @@ export function ProvidersPage() {
                 autoComplete="new-password"
               />
             </label>
+            <div className="two-col">
+              <label>
+                {t('providers.form.contextWindow')}
+                <input
+                  type="number"
+                  min={2048}
+                  value={form.contextWindow}
+                  onChange={(e) => setForm({ ...form, contextWindow: e.target.value })}
+                  placeholder="128000"
+                />
+              </label>
+              <label>
+                {t('providers.form.maxOutputTokens')}
+                <input
+                  type="number"
+                  min={256}
+                  value={form.maxOutputTokens}
+                  onChange={(e) => setForm({ ...form, maxOutputTokens: e.target.value })}
+                  placeholder="16384 / 32768"
+                />
+              </label>
+              <label>
+                {t('providers.form.reasoning')}
+                <select
+                  value={form.reasoning}
+                  onChange={(e) => setForm({ ...form, reasoning: e.target.value })}
+                >
+                  <option value="">{t('providers.form.auto')}</option>
+                  <option value="supported">{t('engines.pi.reasoningSupported')}</option>
+                  <option value="none">{t('engines.pi.reasoningNone')}</option>
+                </select>
+              </label>
+              <label>
+                {t('providers.form.maxTokensField')}
+                <select
+                  value={form.maxTokensField}
+                  onChange={(e) => setForm({ ...form, maxTokensField: e.target.value })}
+                >
+                  <option value="">{t('providers.form.auto')}</option>
+                  <option value="default">{t('engines.pi.maxTokensDefault')}</option>
+                  <option value="max_tokens">{t('engines.pi.maxTokensLegacy')}</option>
+                </select>
+              </label>
+            </div>
             <div className="actions">
               <button className="primary" type="submit" disabled={busy}>
                 {t('common.save')}

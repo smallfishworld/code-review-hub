@@ -96,7 +96,7 @@ export class EngineExecutor {
       changes = await engine.prepare(context);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      return { exitCode: -1, error: msg, retryable: row.kind === 'pi' ? false : undefined };
+      return { exitCode: -1, error: msg, retryable: row.kind === 'pi' || row.kind === 'pi-cli' ? false : undefined };
     }
     signal.throwIfAborted();
 
@@ -173,7 +173,7 @@ export class EngineExecutor {
             repoId: task.repoId,
             codeGraphArgs,
           });
-          recordMcpInjection(this.db, task.id, servers);
+          recordMcpInjection(this.db, task.id, servers, row.kind === 'pi' || row.kind === 'pi-cli');
           this.opts.logs?.info('task', `#${task.id} 注入 ${servers.length} 个 MCP 服务器`);
         }
       }

@@ -109,9 +109,12 @@ export interface Task {
   providerLabel?: string;
   engineName?: string;
   piStats?: {
-    turns: number; toolCalls: number; inputTokens: number; outputTokens: number; files: number;
+    mode?: 'legacy-chunk' | 'autonomous' | 'pi-cli';
+    turns: number; llmRequests?: number; toolCalls: number; inputTokens: number; outputTokens: number; files: number;
     maxTurns?: number; modelLabel?: string; chunk?: number; chunks?: number; rejected?: number;
-    repeated?: number; exhausted?: boolean; toolCounts?: Record<string, number>;
+    repeated?: number; truncated?: number; compactions?: number; inSessionRetries?: number;
+    draftIssues?: number; coverage?: { readHunks: number; totalHunks: number };
+    finalStopReason?: string; lastError?: string; exhausted?: boolean; toolCounts?: Record<string, number>;
   };
   error?: string;
   ocrExitCode?: number;
@@ -225,6 +228,10 @@ export interface Provider {
   hasApiKey: boolean;
   apiKey: string;
   isDefault: boolean;
+  contextWindow?: number | null;
+  maxOutputTokens?: number | null;
+  reasoning?: 'auto' | 'supported' | 'none' | null;
+  maxTokensField?: 'default' | 'max_tokens' | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -442,13 +449,14 @@ export interface Engine {
   enabled: boolean;
   isDefault: boolean;
   capabilities: EngineCapabilitiesDto | null;
-  /** Kind-specific: PiConfig for `pi`, OcrConfig for `ocr`. */
-  config?: PiConfig | OcrConfig;
+  /** Kind-specific: PiConfig for `pi`, PiCliConfig for `pi-cli`, OcrConfig for `ocr`. */
+  config?: PiConfig | PiCliConfig | OcrConfig;
   createdAt: string;
   updatedAt: string;
 }
 
 export interface PiConfig {
+  mode: 'legacy-chunk' | 'autonomous';
   language: string;
   thinkingLevel: 'off' | 'low' | 'medium' | 'high';
   maxTurns: number;
@@ -458,12 +466,27 @@ export interface PiConfig {
   instructions: string;
   reasoning: 'auto' | 'supported' | 'none';
   contextWindow: number;
+  maxOutputTokens: number;
   unreviewable: 'fail' | 'skip';
   largeHunks: 'fail' | 'split';
   maxChunks: number;
   maxPatchKiB: number;
   chunkKiB: number;
   maxTokensField: 'default' | 'max_tokens';
+  ignorePatterns: string[];
+}
+
+export interface PiCliConfig {
+  language: string;
+  thinkingLevel: 'off' | 'low' | 'medium' | 'high';
+  timeoutSec: number;
+  useMemory: boolean;
+  instructions: string;
+  unreviewable: 'fail' | 'skip';
+  maxPatchKiB: number;
+  credentialMode: 'hub-provider' | 'local-pi';
+  piBin: string;
+  ignorePatterns: string[];
 }
 
 /** Concurrency caps the hub passes to the `ocr` CLI as review flags. */

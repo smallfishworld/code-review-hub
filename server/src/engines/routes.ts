@@ -4,6 +4,8 @@ import type { CredentialService } from '../crypto/credentialService.js';
 import { resolveProvider } from '../providers/ocrProviderConfig.js';
 import { parseOcrConfig } from './ocrConfig.js';
 import { parsePiConfig } from './pi/piConfig.js';
+import { parsePiCliConfig } from './pi-cli/piCliConfig.js';
+import { probePiCli } from './pi-cli/piCliRunner.js';
 import type { PiConfig } from './pi/contracts.js';
 import { piUsage } from './pi/piUsage.js';
 import { testPiProvider } from './pi/piEngine.js';
@@ -33,11 +35,12 @@ export function buildEngineRoutes(
   credentials: CredentialService,
   opts: { dataDir: string }
 ): { register: (app: FastifyInstance) => void } {
-  const KINDS = ['ocr', 'pi', 'claude-code', 'codex', 'custom-http', 'custom-script'];
+  const KINDS = ['ocr', 'pi', 'pi-cli', 'claude-code', 'codex', 'custom-http', 'custom-script'];
 
   /** Type-specific settings kept in engine.config; kinds without an adapter have none. */
   function parseConfig(kind: EngineRow['kind'], input: unknown) {
     if (kind === 'pi') return parsePiConfig(input);
+    if (kind === 'pi-cli') return parsePiCliConfig(input);
     if (kind === 'ocr') return parseOcrConfig(input);
     return undefined;
   }
@@ -85,7 +88,7 @@ export function buildEngineRoutes(
       const { days = '30' } = req.query as { days?: string };
       if (!['7', '30', '90'].includes(days)) return reply.code(400).send({ message: '统计范围须为 7、30 或 90 天' });
       const row = getEngineRow(db, Number(id));
-      if (!row || row.kind !== 'pi') return reply.code(404).send({ message: 'Pi 引擎不存在' });
+      if (!row || (row.kind !== 'pi' && row.kind !== 'pi-cli')) return reply.code(404).send({ message: 'Pi 引擎不存在' });
       return piUsage(db, row.id, Number(days));
     });
 
@@ -182,7 +185,25 @@ export function buildEngineRoutes(
     app.post('/api/engines/:id/test', async (req, reply) => {
       const row = getEngineRow(db, Number((req.params as { id: string }).id));
       if (!row) return reply.code(404).send({ message: '引擎不存在' });
-      if (row.kind !== 'pi' || !row.enabled) return reply.code(400).send({ message: '请选择已启用的 Pi 引擎' });
+      if ((row.kind !== 'pi' && row.kind !== 'pi-cli') || !row.enabled) {
+        return reply.code(400).send({ message: '请选择已启用的 Pi 引擎' });
+      }
+      if (row.kind === 'pi-cli') {
+        let cliCfg;
+        try {
+          cliCfg = parsePiCliConfig(JSON.parse(row.config));
+        } catch {
+          return reply.code(400).send({ message: '本机 Pi CLI 配置无法读取，请重新保存配置' });
+        }
+        const controller = new AbortController();
+        const cancel = () => controller.abort();
+        reply.raw.once('close', cancel);
+        try {
+          return await probePiCli(cliCfg.piBin, controller.signal);
+        } finally {
+          reply.raw.off('close', cancel);
+        }
+      }
       let config: PiConfig | undefined;
       try {
         config = parsePiConfig(JSON.parse(row.config));

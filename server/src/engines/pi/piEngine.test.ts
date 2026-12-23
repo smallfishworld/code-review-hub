@@ -164,7 +164,7 @@ describe('Pi engine through the hub', () => {
     expect((await app.inject({ method: 'PUT', url, payload: { config: custom } })).json().config).toMatchObject(custom);
     const updated = await app.inject({ method: 'PUT', url, payload: { config: { useMemory: false, instructions: 'private rules' } } });
     expect(updated.json()).toMatchObject({ config: { ...PI_DEFAULTS, useMemory: false, instructions: 'private rules' },
-      capabilities: { mcp: 'none', memoryInjection: 'none' } });
+      capabilities: { mcp: 'config-inject', memoryInjection: 'none' } });
     const result = await app.inject({ method: 'POST', url: url + '/test', payload: { providerId: provider } });
     expect(result.json(), result.body).toMatchObject({ ok: true });
     expect(requests).toHaveLength(1);
