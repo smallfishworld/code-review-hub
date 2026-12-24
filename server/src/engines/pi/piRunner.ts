@@ -1,5 +1,5 @@
 import { startPiTimer } from './piTimer.js';
-import { fork } from 'node:child_process';
+import { execFileSync, fork } from 'node:child_process';
 import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
@@ -13,8 +13,9 @@ import { scrubPiError } from './piRuntime.js';
 const fromSource = import.meta.url.endsWith('.ts');
 const workerPath = fileURLToPath(new URL(fromSource ? './piWorker.ts' : './piWorker.js', import.meta.url));
 const localRequire = createRequire(import.meta.url);
+const WINDOWS = process.platform === 'win32';
 const MAX_STDERR_CHARS = 4_096;
-const KILL_GRACE_MS = 1_500;
+const KILL_GRACE_MS = WINDOWS ? 3_000 : 1_500;
 
 export function probePi(): EngineProbe {
   try {
@@ -66,15 +67,33 @@ export async function runPiJob(
       const stop = (error: string) => {
         if (!response) response = { ok: false, error, retryable: false };
         // Give the worker a brief window to run `finally { mcpSession.dispose() }`
-        // and reap its stdio MCP child processes before sending SIGKILL.
+        // and reap its stdio MCP child processes before force-killing.
+        // On Windows, `child.kill('SIGTERM')` immediately terminates the process
+        // (preventing IPC handling), so rely on `{ type: 'abort' }` IPC first when connected.
         try {
-          if (child.connected) child.send({ type: 'abort' });
-          child.kill('SIGTERM');
+          if (child.connected) {
+            child.send({ type: 'abort' });
+            if (!WINDOWS) child.kill('SIGTERM');
+          } else if (!WINDOWS) {
+            child.kill('SIGTERM');
+          }
         } catch {
           /* ignore */
         }
         if (!forceKillTimer) {
           forceKillTimer = setTimeout(() => {
+            if (WINDOWS && child.pid) {
+              try {
+                execFileSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], {
+                  windowsHide: true,
+                  stdio: 'ignore',
+                  timeout: 3_000,
+                });
+                return;
+              } catch {
+                /* fall through to child.kill */
+              }
+            }
             try { child.kill('SIGKILL'); } catch { /* ignore */ }
           }, KILL_GRACE_MS);
         }
