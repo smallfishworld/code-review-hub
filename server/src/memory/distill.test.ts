@@ -67,6 +67,43 @@ describe('memory distillation provider call', () => {
       .rejects.toThrow(/http\(s\)/);
     expect(seen).toHaveLength(0);
   });
+
+  it('omits auth headers for no-API-key local providers', async () => {
+    const { base, seen } = await start(() => ({ choices: [{ message: { content: '[]' } }], content: [{ text: '[]' }] }));
+    await callLlm({ apiBase: base, apiKey: null, model: 'qwen3:4b', protocol: 'openai', prompt: 'p' });
+    expect(seen[0].headers.authorization).toBeUndefined();
+    await callLlm({ apiBase: base, apiKey: '', model: 'local-claude', protocol: 'anthropic', prompt: 'p' });
+    expect(seen[1].headers['x-api-key']).toBeUndefined();
+  });
+
+  it('uses max_completion_tokens for newer OpenAI reasoning/GPT-5 models unless overridden', async () => {
+    const { base, seen } = await start(() => ({ choices: [{ message: { content: '[]' } }] }));
+    await callLlm({ apiBase: base, apiKey: 'k', model: 'gpt-5', protocol: 'openai', prompt: 'p', maxTokens: 100 });
+    expect(seen[0].body).toMatchObject({ model: 'gpt-5', max_completion_tokens: 100 });
+    expect(seen[0].body).not.toHaveProperty('max_tokens');
+
+    await callLlm({ apiBase: base, apiKey: 'k', model: 'gpt-5', protocol: 'openai', prompt: 'p', maxTokens: 100, maxTokensField: 'max_tokens' });
+    expect(seen[1].body).toMatchObject({ model: 'gpt-5', max_tokens: 100 });
+    expect(seen[1].body).not.toHaveProperty('max_completion_tokens');
+  });
+
+  it('throws an explicit truncation error when finish_reason is length and content is empty', async () => {
+    const { base } = await start(() => ({
+      choices: [{ finish_reason: 'length', message: { content: '', reasoning: 'thinking forever' } }],
+    }));
+    await expect(
+      callLlm({ apiBase: base, apiKey: null, model: 'qwen3:4b', protocol: 'openai', prompt: 'p', maxTokens: 512 })
+    ).rejects.toThrow(/max_tokens\(512\)/);
+  });
+
+  it('prepends /no_think for qwen3 models when disableThinking is true', async () => {
+    const { base, seen } = await start(() => ({ choices: [{ message: { content: '[]' } }] }));
+    await callLlm({ apiBase: base, apiKey: null, model: 'qwen3:4b-8k', protocol: 'openai', prompt: 'hello', disableThinking: true });
+    expect((seen[0].body.messages as { content: string }[])[0].content).toBe('/no_think\nhello');
+
+    await callLlm({ apiBase: base, apiKey: null, model: 'gpt-4o-mini', protocol: 'openai', prompt: 'hello', disableThinking: true });
+    expect((seen[1].body.messages as { content: string }[])[0].content).toBe('hello');
+  });
 });
 
 describe('memory distillation output parsing', () => {

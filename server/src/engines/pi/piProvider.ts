@@ -1,6 +1,6 @@
 import { createModels, createProvider } from '@earendil-works/pi-ai';
 import type { Api, Model, Models, ProviderStreams } from '@earendil-works/pi-ai';
-import type { OcrProviderSettings } from '../../providers/ocrProviderConfig.js';
+import { allowsEmptyApiKey, type OcrProviderSettings } from '../../providers/ocrProviderConfig.js';
 import type { PiConfig } from './contracts.js';
 import { resolveModelCapabilities, type ResolvedModelCapabilities } from './piModelCatalog.js';
 
@@ -101,7 +101,8 @@ export async function createPiModelRuntime(
     throw new Error(`Invalid Pi provider apiBase: ${error instanceof Error ? error.message : String(error)}`, { cause: error });
   }
 
-  const apiKey = typeof settings.apiKey === 'string' ? settings.apiKey.trim() : '';
+  const explicitKey = typeof settings.apiKey === 'string' ? settings.apiKey.trim() : '';
+  const apiKey = explicitKey || (allowsEmptyApiKey(apiBase) ? 'local-no-key' : '');
   if (!apiKey) throw new Error('Pi provider API key is missing');
   if (typeof settings.model !== 'string' || !settings.model.trim()) {
     throw new Error('Pi provider model is missing');

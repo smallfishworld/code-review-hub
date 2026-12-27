@@ -1,20 +1,20 @@
 import Database from 'better-sqlite3';
-import { existsSync } from 'node:fs';
+import { appendFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { rankEntries } from './retrieval.js';
 import type { MemoryEntry } from './store.js';
 
 /**
- * Read-only stdio MCP bridge for project memory (openspec memory-mcp-bridge).
+ * Read-only stdio MCP bridge for project memory (Memory 2.0).
  *
- * Spawned by ocr as `mcp_servers["memory.query"]`; configuration arrives via
- * env (CRP_DATA_DIR / CRP_REPO_ID — written by the injector), and the tool
- * parameters deliberately carry NO repo identifier: every query is forced
- * through `WHERE repo_id = ?`, so cross-repo reads are structurally
+ * Spawned by review engines as `mcp_servers["memory.query"]`; configuration
+ * arrives via env (CRP_DATA_DIR / CRP_REPO_ID / optional CRP_MEMORY_HIT_LOG),
+ * and the tool parameters deliberately carry NO repo identifier: every query
+ * is forced through `WHERE repo_id = ?`, so cross-repo reads are structurally
  * unreachable.
  *
  * The bridge opens the platform SQLite READ-ONLY (WAL multi-process reads are
- * safe) and exposes exactly three read-only tools. There are no write tools
+ * safe) and exposes exactly five read-only tools. There are no write tools
  * by design — memory writes must stay inside the governed distillation /
  * feedback pipelines.
  */
@@ -22,12 +22,20 @@ import type { MemoryEntry } from './store.js';
 export const BUILTIN_MEMORY_QUERY = 'memory.query';
 
 export interface BridgeTools {
-  memory_search: (args: { query?: unknown; kind?: unknown; limit?: unknown }) => Promise<string>;
+  wiki_list: (args: Record<string, unknown>) => Promise<string>;
+  wiki_read: (args: { slug?: unknown }) => Promise<string>;
+  memory_search: (args: {
+    query?: unknown;
+    kind?: unknown;
+    includeCandidates?: unknown;
+    limit?: unknown;
+  }) => Promise<string>;
   memory_get: (args: { id?: unknown }) => Promise<string>;
   memory_stats: (args: Record<string, unknown>) => Promise<string>;
 }
 
 const BODY_LIMIT = 2000;
+const WIKI_BODY_LIMIT = 8000;
 const DEFAULT_LIMIT = 5;
 const MAX_LIMIT = 10;
 const KINDS = ['architecture', 'convention', 'pitfall', 'suppression', 'history', 'glossary'];
@@ -47,20 +55,47 @@ function entryFromRow(row: Record<string, unknown>): MemoryEntry {
     scope: (row.scope as string | null) ?? null,
     title: row.title as string,
     body: row.body as string,
-    fingerprint: null,
+    fingerprint: (row.fingerprint as string | null) ?? null,
     confidence: row.confidence as number,
     hits: row.hits as number,
     feedbackCount: row.feedback_count as number,
     status: row.status as MemoryEntry['status'],
+    tier: row.tier === 'candidate' ? 'candidate' : 'verified',
+    pinned: row.pinned === 1,
+    exposures: typeof row.exposures === 'number' ? row.exposures : 0,
+    symbol: (row.symbol as string | null) ?? null,
+    keywords: (row.keywords as string | null) ?? null,
+    anchorLine: (row.anchor_line as number | null) ?? null,
+    stale: row.stale === 1,
+    supersededByEntryId: (row.superseded_by_entry_id as number | null) ?? null,
+    supersededByWikiId: (row.superseded_by_wiki_id as number | null) ?? null,
     sourceTaskId: (row.source_task_id as number | null) ?? null,
     createdAt: row.created_at as string,
     updatedAt: row.updated_at as string,
-    lastUsedAt: null,
+    lastUsedAt: (row.last_used_at as string | null) ?? null,
   };
 }
 
 function truncate(text: string, limit = BODY_LIMIT): string {
   return text.length > limit ? text.slice(0, limit) + '…' : text;
+}
+
+function firstSummary(body: string, maxLen = 100): string {
+  for (const raw of body.split(/\r?\n/)) {
+    const line = raw.replace(/^#+\s*/, '').replace(/^[-*]\s*/, '').trim();
+    if (line) return line.length > maxLen ? line.slice(0, maxLen) + '…' : line;
+  }
+  return '';
+}
+
+function recordHitLog(type: 'wiki' | 'entry', id: number): void {
+  const hitLogPath = process.env.CRP_MEMORY_HIT_LOG;
+  if (!hitLogPath) return;
+  try {
+    appendFileSync(hitLogPath, JSON.stringify({ type, id }) + '\n', 'utf8');
+  } catch {
+    // Best-effort telemetry only: never fail a tool call over hit logging.
+  }
 }
 
 function toDto(e: MemoryEntry): Record<string, unknown> {
@@ -71,6 +106,10 @@ function toDto(e: MemoryEntry): Record<string, unknown> {
     scope: e.scope,
     body: truncate(e.body),
     confidence: Number(e.confidence.toFixed(2)),
+    tier: e.tier,
+    pinned: e.pinned,
+    symbol: e.symbol,
+    exposures: e.exposures,
     hits: e.hits,
     feedbackCount: e.feedbackCount,
     status: e.status,
@@ -82,19 +121,99 @@ function toDto(e: MemoryEntry): Record<string, unknown> {
 /** Create the read-only tool handlers bound to one repo scope. */
 export function createBridgeTools(db: Database.Database, repoId: number): BridgeTools {
   return {
+    async wiki_list() {
+      const rows = db
+        .prepare(
+          `SELECT slug, page_kind, scope, title, token_cost, body
+           FROM memory_wiki_page
+           WHERE repo_id = ? AND stale = 0
+           ORDER BY page_kind, slug`
+        )
+        .all(repoId) as {
+        slug: string;
+        page_kind: string;
+        scope: string | null;
+        title: string;
+        token_cost: number;
+        body: string;
+      }[];
+      const pages = rows.map((r) => ({
+        slug: r.slug,
+        pageKind: r.page_kind,
+        scope: r.scope,
+        title: r.title,
+        tokenCost: r.token_cost,
+        summary: firstSummary(r.body),
+      }));
+      return JSON.stringify({ count: pages.length, pages }, null, 1);
+    },
+
+    async wiki_read(args) {
+      const slug = typeof args.slug === 'string' ? args.slug.trim() : '';
+      if (!slug) return '请提供 slug 参数';
+      const row = db
+        .prepare(
+          `SELECT id, slug, page_kind, scope, title, body, pinned, stale, token_cost, version, source_commit, updated_at
+           FROM memory_wiki_page
+           WHERE repo_id = ? AND slug = ?`
+        )
+        .get(repoId, slug) as
+        | {
+            id: number;
+            slug: string;
+            page_kind: string;
+            scope: string | null;
+            title: string;
+            body: string;
+            pinned: number;
+            stale: number;
+            token_cost: number;
+            version: number;
+            source_commit: string | null;
+            updated_at: string;
+          }
+        | undefined;
+      if (!row) return `未找到 slug=${slug} 的 Wiki 页面（或属于其他仓库）`;
+      recordHitLog('wiki', row.id);
+      return JSON.stringify(
+        {
+          id: row.id,
+          slug: row.slug,
+          pageKind: row.page_kind,
+          scope: row.scope,
+          title: row.title,
+          body: truncate(row.body, WIKI_BODY_LIMIT),
+          pinned: row.pinned === 1,
+          stale: row.stale === 1,
+          tokenCost: row.token_cost,
+          version: row.version,
+          sourceCommit: row.source_commit,
+          updatedAt: row.updated_at,
+        },
+        null,
+        1
+      );
+    },
+
     async memory_search(args) {
       const query = typeof args.query === 'string' ? args.query.trim() : '';
       if (!query) return '请提供 query 搜索词';
       const kind = typeof args.kind === 'string' && KINDS.includes(args.kind) ? args.kind : null;
+      const includeCandidates = args.includeCandidates === true;
       let limit = Number(args.limit);
       if (!Number.isFinite(limit)) limit = DEFAULT_LIMIT;
       limit = Math.min(MAX_LIMIT, Math.max(1, Math.floor(limit)));
 
-      // FTS trigram first (only terms >= 3 chars can produce trigrams — short
-      // CJK terms would silently match nothing); empty result falls back to a
-      // LIKE scan over all terms (OR semantics for recall), then ranking.
-      let rows = ftsAvailable(db) ? ftsSearch(db, repoId, query, kind) : [];
-      if (rows.length === 0) rows = likeSearch(db, repoId, query, kind);
+      const terms = query.split(/\s+/).map((t) => t.trim()).filter(Boolean);
+      const hasShortTerm = terms.some((t) => t.length < 3);
+      // FTS trigram cannot index terms < 3 chars (e.g. 2-char CJK like "鉴权",
+      // "死锁", "事务"). If any term is shorter than 3 chars, go straight to
+      // LIKE (AND first, then OR fallback) so short terms are never dropped.
+      let rows =
+        !hasShortTerm && ftsAvailable(db)
+          ? ftsSearch(db, repoId, query, kind, includeCandidates)
+          : [];
+      if (rows.length === 0) rows = likeSearch(db, repoId, query, kind, includeCandidates);
       const ranked = rankEntries(rows, Date.now()).sort((a, b) => b.score - a.score);
       if (ranked.length === 0) {
         return kind
@@ -113,7 +232,9 @@ export function createBridgeTools(db: Database.Database, repoId: number): Bridge
         .prepare('SELECT * FROM memory_entry WHERE id = ? AND repo_id = ?')
         .get(id, repoId) as Record<string, unknown> | undefined;
       if (!row) return `未找到 id=${id} 的记忆（或属于其他仓库）`;
-      return JSON.stringify(toDto(entryFromRow(row)), null, 1);
+      const entry = entryFromRow(row);
+      recordHitLog('entry', entry.id);
+      return JSON.stringify(toDto(entry), null, 1);
     },
 
     async memory_stats() {
@@ -133,6 +254,11 @@ export function createBridgeTools(db: Database.Database, repoId: number): Bridge
           .prepare("SELECT COUNT(*) AS n FROM memory_entry WHERE repo_id = ? AND status = 'archived'")
           .get(repoId) as { n: number }
       ).n;
+      const wikiPages = (
+        db
+          .prepare('SELECT COUNT(*) AS n FROM memory_wiki_page WHERE repo_id = ? AND stale = 0')
+          .get(repoId) as { n: number }
+      ).n;
       const reviewCount = (
         db
           .prepare('SELECT value FROM setting WHERE key = ?')
@@ -142,6 +268,7 @@ export function createBridgeTools(db: Database.Database, repoId: number): Bridge
         {
           active,
           archived,
+          wikiPages,
           byKind,
           ftsAvailable: ftsAvailable(db),
           reviewCount: reviewCount ? Number(reviewCount) : 0,
@@ -158,7 +285,8 @@ function ftsSearch(
   db: Database.Database,
   repoId: number,
   query: string,
-  kind: string | null
+  kind: string | null,
+  includeCandidates: boolean
 ): MemoryEntry[] {
   const terms = query
     .split(/\s+/)
@@ -167,13 +295,15 @@ function ftsSearch(
     .map((t) => `"${t.replace(/"/g, '""')}"`);
   if (terms.length === 0) return [];
   const match = terms.join(' ');
+  const tierClause = includeCandidates ? '' : " AND memory_entry.tier = 'verified'";
   const rows = (
     kind
       ? db
           .prepare(
             `SELECT memory_entry.* FROM memory_fts
              JOIN memory_entry ON memory_entry.id = memory_fts.rowid
-             WHERE memory_fts MATCH ? AND memory_entry.repo_id = ? AND memory_entry.status = 'active' AND memory_entry.kind = ?
+             WHERE memory_fts MATCH ? AND memory_entry.repo_id = ? AND memory_entry.status = 'active'
+               AND memory_entry.confidence >= 0.3${tierClause} AND memory_entry.kind = ?
              LIMIT 20`
           )
           .all(match, repoId, kind)
@@ -182,6 +312,7 @@ function ftsSearch(
             `SELECT memory_entry.* FROM memory_fts
              JOIN memory_entry ON memory_entry.id = memory_fts.rowid
              WHERE memory_fts MATCH ? AND memory_entry.repo_id = ? AND memory_entry.status = 'active'
+               AND memory_entry.confidence >= 0.3${tierClause}
              LIMIT 20`
           )
           .all(match, repoId)
@@ -189,41 +320,67 @@ function ftsSearch(
   return rows.map(entryFromRow);
 }
 
-/** LIKE fallback: all terms OR'd (recall first; ranking orders the hits). */
+/** LIKE fallback: prefer AND across terms first, fall back to OR if AND yields 0 rows. */
 function likeSearch(
   db: Database.Database,
   repoId: number,
   query: string,
-  kind: string | null
+  kind: string | null,
+  includeCandidates: boolean
 ): MemoryEntry[] {
   const terms = query.split(/\s+/).map((t) => t.trim()).filter(Boolean);
   if (terms.length === 0) return [];
-  const conds = terms.map(() => '(title LIKE ? OR body LIKE ?)').join(' OR ');
   const params: string[] = [];
   for (const t of terms) params.push(`%${t}%`, `%${t}%`);
-  const sql =
-    `SELECT * FROM memory_entry WHERE repo_id = ? AND status = 'active'` +
-    (kind ? ' AND kind = ?' : '') +
-    ` AND (${conds}) LIMIT 20`;
-  const args: (string | number)[] = kind ? [repoId, kind, ...params] : [repoId, ...params];
-  const rows = db.prepare(sql).all(...args) as Record<string, unknown>[];
+  const tierClause = includeCandidates ? '' : " AND tier = 'verified'";
+  const run = (op: 'AND' | 'OR'): Record<string, unknown>[] => {
+    const conds = terms.map(() => '(title LIKE ? OR body LIKE ?)').join(` ${op} `);
+    const sql =
+      `SELECT * FROM memory_entry WHERE repo_id = ? AND status = 'active' AND confidence >= 0.3${tierClause}` +
+      (kind ? ' AND kind = ?' : '') +
+      ` AND (${conds}) LIMIT 20`;
+    const args: (string | number)[] = kind ? [repoId, kind, ...params] : [repoId, ...params];
+    return db.prepare(sql).all(...args) as Record<string, unknown>[];
+  };
+  const andRows = run('AND');
+  const rows = andRows.length > 0 || terms.length === 1 ? andRows : run('OR');
   return rows.map(entryFromRow);
 }
 
-/** Tool declarations served on tools/list (schema mirrors ocr's tool style). */
+/** Tool declarations served on tools/list (standard MCP inputSchema). */
 export const TOOL_DEFS = [
+  {
+    name: 'wiki_list',
+    description: '列出本项目（当前仓库）所有未过期的分层 Wiki 页面（全局不变量、模块索引、各模块 Wiki 的 slug 与摘要）。',
+    inputSchema: { type: 'object', properties: {} },
+  },
+  {
+    name: 'wiki_read',
+    description: '按 slug 读取本项目某张分层 Wiki 页面的完整内容（例如 _invariants、_index、modules/auth）。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        slug: { type: 'string', description: 'wiki_list 或索引中返回的页面 slug' },
+      },
+      required: ['slug'],
+    },
+  },
   {
     name: 'memory_search',
     description:
-      '查询本项目（当前仓库）沉淀的项目记忆：项目约定、已知坑点、已确认误报（suppression）、历史修复等。用简短关键词搜索，例如 "空指针"、"logger 约定"、"误报"。查询 suppression 可以了解哪些问题已被人工确认为误报，避免重复报告。',
-    input_schema: {
+      '查询本项目（当前仓库）沉淀的项目记忆：项目约定、已知坑点、已确认误报（suppression）、历史修复等。用简短关键词搜索，例如 "空指针"、"logger 约定"、"误报"。默认仅搜索 verified 条目。',
+    inputSchema: {
       type: 'object',
       properties: {
-        query: { type: 'string', description: '搜索关键词（支持中文；多个词用空格分隔为 AND）' },
+        query: { type: 'string', description: '搜索关键词（支持中文；多个词用空格分隔为 AND，无命中时回退 OR）' },
         kind: {
           type: 'string',
           enum: KINDS,
           description: '可选：限定记忆类型',
+        },
+        includeCandidates: {
+          type: 'boolean',
+          description: '可选：是否包含观察期 candidate 记忆（默认 false）',
         },
         limit: { type: 'integer', description: '返回条数上限（默认 5，最大 10）' },
       },
@@ -232,8 +389,8 @@ export const TOOL_DEFS = [
   },
   {
     name: 'memory_get',
-    description: '按 id 获取一条项目记忆的完整内容（正文、作用范围、来源评审任务）。',
-    input_schema: {
+    description: '按 id 获取一条项目记忆的完整内容（正文、作用范围、层级、符号、曝光/命中统计、来源评审任务）。',
+    inputSchema: {
       type: 'object',
       properties: { id: { type: 'integer', description: 'memory_search 返回的条目 id' } },
       required: ['id'],
@@ -241,8 +398,8 @@ export const TOOL_DEFS = [
   },
   {
     name: 'memory_stats',
-    description: '查看本项目当前记忆库的统计（各类条目数、全文检索可用性、已完成评审次数）。',
-    input_schema: { type: 'object', properties: {} },
+    description: '查看本项目当前记忆库的统计（各类条目数、Wiki 页面数、全文检索可用性、已完成评审次数）。',
+    inputSchema: { type: 'object', properties: {} },
   },
 ] as const;
 
@@ -255,6 +412,10 @@ export async function runTool(
 ): Promise<string> {
   const tools = createBridgeTools(db, repoId);
   switch (name) {
+    case 'wiki_list':
+      return tools.wiki_list(args);
+    case 'wiki_read':
+      return tools.wiki_read(args);
     case 'memory_search':
       return tools.memory_search(args);
     case 'memory_get':

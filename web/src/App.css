@@ -2799,4 +2799,134 @@
   @keyframes toast-enter {
     from { opacity: 0; transform: translateY(8px); }
   }
+
+  /* ------------------------------------------------- memory 2.0 workbench */
+  .memory-tabs {
+    display: flex;
+    gap: 8px;
+    border-block-end: 1px solid var(--border);
+    padding-block-end: 8px;
+  }
+
+  .memory-tab {
+    background: transparent;
+    border: 1px solid transparent;
+    color: var(--muted);
+    padding: 7px 14px;
+    border-radius: var(--radius-sm);
+    font-weight: 500;
+    cursor: pointer;
+    transition: background var(--duration-fast), color var(--duration-fast), border-color var(--duration-fast);
+  }
+
+  .memory-tab:hover {
+    color: var(--text-h);
+    background: var(--control-hover);
+  }
+
+  .memory-tab.active {
+    color: var(--accent);
+    background: var(--accent-bg);
+    border-color: var(--accent-border);
+  }
+
+  .memory-wiki-layout {
+    display: grid;
+    grid-template-columns: minmax(220px, 280px) minmax(0, 1fr);
+    gap: var(--gap-layout);
+    align-items: start;
+  }
+
+  @media (max-width: 900px) {
+    .memory-wiki-layout {
+      grid-template-columns: 1fr;
+    }
+  }
+
+  .memory-wiki-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .memory-wiki-item {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+    text-align: start;
+    width: 100%;
+    padding: 9px 12px;
+    border-radius: var(--radius-sm);
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--text);
+    cursor: pointer;
+  }
+
+  .memory-wiki-item:hover {
+    background: var(--control-hover);
+  }
+
+  .memory-wiki-item.active {
+    background: var(--accent-bg);
+    border-color: var(--accent-border);
+    color: var(--text-h);
+  }
+
+  .memory-filter-bar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    align-items: center;
+  }
+
+  .memory-filter-bar input[type='search'] {
+    flex: 1 1 200px;
+    min-inline-size: 160px;
+  }
+
+  .memory-health-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+
+  .memory-batch-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 12px;
+    border-radius: var(--radius-sm);
+    background: var(--surface-subtle);
+    border: 1px solid var(--border);
+  }
+
+  .memory-pager {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 10px;
+  }
+
+  .memory-checkbox-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    cursor: pointer;
+  }
+
+  .memory-checkbox-label input[type='checkbox'] {
+    width: auto;
+  }
+
+  .memory-title-cell {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
 }

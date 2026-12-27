@@ -28,6 +28,45 @@ export type Protocol = (typeof PROTOCOLS)[number];
 /** ocr's built-in provider names (configured under `providers.<name>`). */
 const BUILTIN_PROVIDERS = new Set(['anthropic']);
 
+/**
+ * Returns true only for loopback/private/local LLM endpoints (e.g. Ollama,
+ * vLLM, LM Studio) where an empty API key is legitimately allowed.
+ * Public URLs and unparseable values always return false.
+ */
+export function allowsEmptyApiKey(apiBase: string): boolean {
+  const raw = typeof apiBase === 'string' ? apiBase.trim() : '';
+  if (!raw) return false;
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    return false;
+  }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') return false;
+  const host = url.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  if (!host) return false;
+  if (
+    host === 'localhost' ||
+    host === '127.0.0.1' ||
+    host === '::1' ||
+    host === '0.0.0.0' ||
+    host === 'host.docker.internal' ||
+    host.endsWith('.local') ||
+    host.endsWith('.localhost')
+  ) {
+    return true;
+  }
+  const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+  if (!m) return false;
+  const octets = m.slice(1).map(Number);
+  if (octets.some((n) => n < 0 || n > 255)) return false;
+  const [a, b] = octets;
+  if (a === 127 || a === 10) return true;
+  if (a === 192 && b === 168) return true;
+  if (a === 172 && b >= 16 && b <= 31) return true;
+  return false;
+}
+
 export interface OcrProviderSettings {
   name: string;
   apiBase: string;

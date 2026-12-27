@@ -250,14 +250,17 @@ describe('share routes with auth guard + memory feedback', () => {
       expect(fpView?.feedback?.clientIp).toBe('10.0.0.88');
       expect(fpView?.feedback?.clientInfo).toContain('macOS / zh-CN');
 
-      // 2. 已修复 -> history
+      // 2. 已修复（Memory 2.0：单次 fixed 不再盲写 history 噪声行）
       const fixedRes = await app.inject({
         method: 'POST',
         url: `/api/share/${token}/feedback`,
         payload: { issueId: fixedIssueId, verdict: 'fixed' },
       });
       expect(fixedRes.statusCode).toBe(200);
-      expect((fixedRes.json() as { memoryId: number | null }).memoryId).not.toBeNull();
+      expect((fixedRes.json() as { memoryId: number | null; memoryAction: string })).toMatchObject({
+        memoryId: null,
+        memoryAction: 'none',
+      });
 
       // 3. 不修复 -> pitfall（缺少原因 400，带原因 200）
       const wfBad = await app.inject({
@@ -286,7 +289,7 @@ describe('share routes with auth guard + memory feedback', () => {
       // 验证三条都已写入项目记忆
       const store = new MemoryStore(db, dir);
       const kinds = store.list(1, { status: 'active' }).map((m) => m.kind).sort();
-      expect(kinds).toEqual(['history', 'pitfall', 'suppression']);
+      expect(kinds).toEqual(['pitfall', 'suppression']);
     } finally {
       await app.close();
     }

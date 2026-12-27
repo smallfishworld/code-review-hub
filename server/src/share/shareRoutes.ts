@@ -2,7 +2,9 @@ import type { FastifyInstance } from 'fastify';
 import type Database from 'better-sqlite3';
 import type { ReportService } from '../tasks/reportService.js';
 import { MemoryStore } from '../memory/store.js';
-import { FeedbackError, processFeedback, type FeedbackVerdict } from '../memory/feedback.js';
+import { WikiStore } from '../memory/wikiStore.js';
+import { enrichModuleWikiFromFalsePositive } from '../memory/evolutionLearner.js';
+import { FeedbackError, processFeedback, revokeFeedback, type FeedbackVerdict } from '../memory/feedback.js';
 import { clientIpOf } from '../auth/authRoutes.js';
 import { ShareError, ShareService } from './shareService.js';
 import type { BaseUrlSource } from '../settings/settingsService.js';
@@ -41,6 +43,7 @@ export function buildShareRoutes(
     return (raw ?? '').replace(/\/+$/, '');
   };
   const memory = options.dataDir ? new MemoryStore(db, options.dataDir) : null;
+  const wikiStore = options.dataDir ? new WikiStore(db, options.dataDir) : null;
 
   const shareUrlFor = (taskId: number): string | null => {
     try {
@@ -72,6 +75,8 @@ export function buildShareRoutes(
         issueId?: number;
         verdict?: string;
         note?: string;
+        overwrite?: boolean;
+        saveAsPitfall?: boolean;
         operatorName?: string;
         clientInfo?: string;
       };
@@ -101,10 +106,12 @@ export function buildShareRoutes(
             ? `${authUser.displayName} (${authUser.username})`
             : null;
       try {
-        return processFeedback(db, memory, taskId, {
+        const outcome = processFeedback(db, memory, taskId, {
           issueId: body.issueId,
           verdict: body.verdict as FeedbackVerdict,
           note: body.note,
+          overwrite: body.overwrite === true,
+          saveAsPitfall: body.saveAsPitfall === true,
           operator: {
             userId: authUser && authUser.id > 0 ? authUser.id : null,
             operatorName,
@@ -112,6 +119,46 @@ export function buildShareRoutes(
             clientInfo: rawClientInfo || null,
           },
         });
+        if (
+          wikiStore &&
+          body.verdict === 'false_positive' &&
+          typeof body.note === 'string' &&
+          body.note.trim().length >= 8
+        ) {
+          const row = db
+            .prepare(`SELECT t.repo_id, ri.file FROM task t JOIN report_issue ri ON ri.id = ? WHERE t.id = ?`)
+            .get(body.issueId, taskId) as { repo_id: number; file: string | null } | undefined;
+          if (row) {
+            void enrichModuleWikiFromFalsePositive(db, undefined, memory, wikiStore, row.repo_id, {
+              file: row.file,
+              note: body.note,
+              taskId,
+            }).catch(() => {});
+          }
+        }
+        return outcome;
+      } catch (err) {
+        if (err instanceof FeedbackError) {
+          return reply.code(err.statusCode).send({ message: err.message });
+        }
+        throw err;
+      }
+    });
+
+    // Public feedback revoke: token scopes which task the issue must belong to.
+    app.delete('/api/share/:token/feedback/:issueId', async (req, reply) => {
+      const { token, issueId } = req.params as { token: string; issueId: string };
+      const taskId = service.taskIdFor(token);
+      if (taskId === undefined) {
+        return reply.code(404).send({ message: '分享链接不存在或已失效' });
+      }
+      if (!memory) return reply.code(503).send({ message: '反馈功能未启用' });
+      const issueIdNum = /^\d{1,15}$/.test(issueId) ? Number(issueId) : NaN;
+      if (!Number.isSafeInteger(issueIdNum) || issueIdNum < 1) {
+        return reply.code(400).send({ message: 'issueId 必须为正整数' });
+      }
+      try {
+        return revokeFeedback(db, memory, taskId, issueIdNum);
       } catch (err) {
         if (err instanceof FeedbackError) {
           return reply.code(err.statusCode).send({ message: err.message });

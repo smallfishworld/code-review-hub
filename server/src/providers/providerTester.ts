@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { which } from '../deps/which.js';
-import { prepareOcrHome, type OcrProviderSettings, type Protocol } from './ocrProviderConfig.js';
+import { allowsEmptyApiKey, prepareOcrHome, type OcrProviderSettings, type Protocol } from './ocrProviderConfig.js';
 
 /**
  * Provider connectivity test.
@@ -60,11 +60,12 @@ function probeBody(model: string, protocol: Protocol): unknown {
 
 function probeHeaders(apiKey: string, protocol: Protocol): Record<string, string> {
   const headers: Record<string, string> = { 'content-type': 'application/json' };
+  const trimmed = apiKey.trim();
   if (protocol === 'anthropic') {
-    headers['x-api-key'] = apiKey;
+    if (trimmed) headers['x-api-key'] = trimmed;
     headers['anthropic-version'] = '2023-06-01';
-  } else {
-    headers.authorization = `Bearer ${apiKey}`;
+  } else if (trimmed) {
+    headers.authorization = `Bearer ${trimmed}`;
   }
   return headers;
 }
@@ -275,8 +276,11 @@ export async function testProvider(
       via: 'ocr',
     };
   }
-  if (!settings.apiKey) {
-    return { ok: false, message: '该 Provider 未配置 API Key', via: 'http' };
+  if (!settings.apiKey?.trim()) {
+    if (!allowsEmptyApiKey(settings.apiBase)) {
+      return { ok: false, message: '该 Provider 未配置 API Key', via: 'http' };
+    }
+    return probeHttp(settings, opts);
   }
   const viaOcr = await probeWithOcr(settings, opts);
   if (viaOcr) return viaOcr;

@@ -115,6 +115,7 @@ const ROUTE_RULES: RouteRule[] = [
   { method: 'POST', pattern: /^\/api\/auth\/register$/, access: 'public' },
   { method: 'GET', pattern: /^\/api\/share\/[^/]+\/report$/, access: 'public' },
   { method: 'POST', pattern: /^\/api\/share\/[^/]+\/feedback$/, access: 'public' },
+  { method: 'DELETE', pattern: /^\/api\/share\/[^/]+\/feedback\/[^/]+$/, access: 'public' },
 
   // --- Self-account & auth session routes ---
   { method: 'POST', pattern: /^\/api\/auth\/logout$/, access: 'authenticated' },
@@ -151,6 +152,7 @@ const ROUTE_RULES: RouteRule[] = [
   { method: 'POST', pattern: /^\/api\/tasks\/[^/]+\/cancel$/, access: 'review:trigger' },
   { method: 'POST', pattern: /^\/api\/tasks\/[^/]+\/retry$/, access: 'review:trigger' },
   { method: 'POST', pattern: /^\/api\/tasks\/[^/]+\/feedback$/, access: 'feedback:write' },
+  { method: 'DELETE', pattern: /^\/api\/tasks\/[^/]+\/feedback\/[^/]+$/, access: 'feedback:write' },
   { method: 'POST', pattern: /^\/api\/tasks\/[^/]+\/share$/, access: 'feedback:write' },
   { method: 'POST', pattern: /^\/api\/tasks\/[^/]+\/share\/rotate$/, access: 'feedback:write' },
   { method: 'DELETE', pattern: /^\/api\/tasks\/[^/]+\/share$/, access: 'feedback:write' },
@@ -167,6 +169,15 @@ const ROUTE_RULES: RouteRule[] = [
   // --- Project memory ---
   { method: 'GET', pattern: /^\/api\/repos\/[^/]+\/memory$/, access: 'authenticated' },
   { method: 'GET', pattern: /^\/api\/repos\/[^/]+\/memory\/preview$/, access: 'authenticated' },
+  { method: 'GET', pattern: /^\/api\/repos\/[^/]+\/memory\/health$/, access: 'authenticated' },
+  { method: 'GET', pattern: /^\/api\/repos\/[^/]+\/memory\/evolution$/, access: 'authenticated' },
+  { method: 'GET', pattern: /^\/api\/repos\/[^/]+\/memory\/wiki$/, access: 'authenticated' },
+  { method: 'POST', pattern: /^\/api\/repos\/[^/]+\/memory\/wiki$/, access: 'memory:edit' },
+  { method: 'PUT', pattern: /^\/api\/repos\/[^/]+\/memory\/wiki\/[^/]+$/, access: 'memory:edit' },
+  { method: 'DELETE', pattern: /^\/api\/repos\/[^/]+\/memory\/wiki\/[^/]+$/, access: 'memory:edit' },
+  { method: 'POST', pattern: /^\/api\/repos\/[^/]+\/memory\/gc$/, access: 'memory:edit' },
+  { method: 'POST', pattern: /^\/api\/repos\/[^/]+\/memory\/consolidate$/, access: 'memory:edit' },
+  { method: 'POST', pattern: /^\/api\/repos\/[^/]+\/memory\/batch$/, access: 'memory:edit' },
   { method: 'POST', pattern: /^\/api\/repos\/[^/]+\/memory$/, access: 'memory:edit' },
   { method: 'PUT', pattern: /^\/api\/repos\/[^/]+\/memory\/[^/]+$/, access: 'memory:edit' },
   { method: 'DELETE', pattern: /^\/api\/repos\/[^/]+\/memory\/[^/]+$/, access: 'memory:edit' },

@@ -5,7 +5,9 @@ import { readFileSync } from 'node:fs';
 import { EventEmitter } from 'node:events';
 import type { CredentialService } from '../crypto/credentialService.js';
 import { MemoryStore } from '../memory/store.js';
+import { WikiStore } from '../memory/wikiStore.js';
 import { runDistillation } from '../memory/distill.js';
+import { runImplicitFixVerification } from '../memory/evolutionLearner.js';
 import { recordMcpToolStats } from '../mcp/injector.js';
 import { bumpReviewCount, runCompaction } from '../memory/evolve.js';
 
@@ -22,6 +24,7 @@ export type TaskTerminalListener = (event: TaskCompletedEvent) => void;
 
 export class TaskEventHub extends EventEmitter {
   private memory?: MemoryStore;
+  private wiki?: WikiStore;
 
   constructor(
     private readonly db: Database.Database,
@@ -35,7 +38,10 @@ export class TaskEventHub extends EventEmitter {
 
   /** Attach to the queue; call once at startup. */
   start(): void {
-    if (this.credentials) this.memory = new MemoryStore(this.db, this.dataDir);
+    if (this.credentials) {
+      this.memory = new MemoryStore(this.db, this.dataDir);
+      this.wiki = new WikiStore(this.db, this.dataDir);
+    }
     this.queue.on('completed', (event: TaskCompletedEvent) => {
       if (event.task.status === 'succeeded') {
         const report = this.reports.get(event.task.id);
@@ -81,18 +87,55 @@ export class TaskEventHub extends EventEmitter {
     } catch {
       // Memory bookkeeping cannot affect the completed task.
     }
-    void runDistillation(this.db, this.credentials, this.memory, {
-      repoId: event.task.repoId,
-      taskId: event.task.id,
-      providerId: event.task.providerId,
-      changedFiles: [],
-      issueSummaries: this.issueSummaries(event.task.id),
-    }).catch(() => {});
+
+    let changedFiles: string[] = [];
+    let commitMessage = event.task.commitMessage;
+    try {
+      const row = this.db
+        .prepare('SELECT changed_files, commit_message FROM task WHERE id = ?')
+        .get(event.task.id) as { changed_files: string | null; commit_message: string | null } | undefined;
+      if (row?.changed_files) {
+        const parsed = JSON.parse(row.changed_files);
+        if (Array.isArray(parsed)) {
+          changedFiles = parsed.filter((f): f is string => typeof f === 'string');
+        }
+      }
+      if (!commitMessage && row?.commit_message) commitMessage = row.commit_message;
+    } catch {
+      changedFiles = [];
+    }
+
+    try {
+      runImplicitFixVerification(
+        this.db,
+        this.memory,
+        event.task.repoId,
+        event.task.id,
+        changedFiles
+      );
+    } catch {
+      // Implicit verification is best-effort.
+    }
+
+    void runDistillation(
+      this.db,
+      this.credentials,
+      this.memory,
+      {
+        repoId: event.task.repoId,
+        taskId: event.task.id,
+        providerId: event.task.providerId,
+        changedFiles,
+        commitMessage,
+        issueSummaries: this.issueSummaries(event.task.id),
+      },
+      this.wiki
+    ).catch(() => {});
   }
 
   private issueSummaries(taskId: number): string[] {
     try {
-      const issues = this.reports.issues(taskId);
+      const issues = this.reports.issues(taskId, { includeSuppressed: false });
       return issues.slice(0, 20).map((i) => {
         const file = i.file ?? '未知文件';
         return `- [${i.severity ?? '无级别'}] ${file}${i.line ? ':' + i.line : ''} ${i.description.slice(0, 200)}`;

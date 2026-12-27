@@ -121,16 +121,57 @@ describe('Pi runtime guardrails', () => {
     expect(toolNames).toEqual(['submit_review']);
   });
 
-  it('does not resolve an ambient environment API key', async () => {
+  it('does not resolve an ambient environment API key for remote providers', async () => {
     workspace = mkdtempSync(join(tmpdir(), 'pi-runtime-'));
     process.env.OPENAI_API_KEY = 'ambient-must-not-be-used';
-    const apiBase = await startServer((_body, response) => toolCallSse(response));
-    const task = input(apiBase, {
-      provider: { ...input(apiBase).provider, apiKey: null },
+    const task = input('https://api.openai.com/v1', {
+      provider: { ...input('https://api.openai.com/v1').provider, apiKey: null },
     });
 
     await expect(runPiReview(task, new AbortController().signal)).rejects.toThrow(/API key is missing/i);
     expect(requestCount).toBe(0);
+  });
+
+  it('allows empty API key for local endpoints without using ambient env key', async () => {
+    workspace = mkdtempSync(join(tmpdir(), 'pi-runtime-'));
+    process.env.OPENAI_API_KEY = 'ambient-must-not-be-used';
+    const apiBase = await startServer((_body, response) => {
+      response.writeHead(200, {
+        'content-type': 'text/event-stream',
+        connection: 'keep-alive',
+        'cache-control': 'no-cache',
+      });
+      const base = { id: 'chatcmpl-pi-local', object: 'chat.completion.chunk', created: 1, model: 'gpt-4o' };
+      response.write(`data: ${JSON.stringify({
+        ...base,
+        choices: [{
+          index: 0,
+          delta: {
+            role: 'assistant',
+            tool_calls: [{
+              index: 0,
+              id: 'call-submit',
+              type: 'function',
+              function: {
+                name: 'submit_review',
+                arguments: JSON.stringify({ summary: 'Fixture review complete.', issues: [] }),
+              },
+            }],
+          },
+          finish_reason: null,
+        }],
+      })}\n\n`);
+      response.write(`data: ${JSON.stringify({ ...base, choices: [{ index: 0, delta: {}, finish_reason: 'tool_calls' }] })}\n\n`);
+      response.end('data: [DONE]\n\n');
+    });
+    const task = input(apiBase, {
+      provider: { ...input(apiBase).provider, apiKey: null },
+    });
+
+    const report = await runPiReview(task, new AbortController().signal);
+    expect(report.report.summary).toBe('Fixture review complete.');
+    expect(requestCount).toBe(1);
+    expect(requests[0].authorization).not.toBe('Bearer ambient-must-not-be-used');
   });
 
   it('keeps provider transport retries disabled', async () => {

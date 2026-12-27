@@ -125,6 +125,18 @@ function extractContentText(result: Record<string, unknown> | undefined): string
   return JSON.stringify(result);
 }
 
+function normalizeToolDef(raw: unknown): McpToolDef | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const t = raw as Record<string, unknown>;
+  if (typeof t.name !== 'string') return null;
+  const schema = (t.inputSchema ?? t.input_schema) as Record<string, unknown> | undefined;
+  return {
+    name: t.name,
+    description: typeof t.description === 'string' ? t.description : undefined,
+    inputSchema: schema,
+  };
+}
+
 function normalizeSchema(schema: Record<string, unknown> | undefined): Record<string, unknown> {
   if (!schema || typeof schema !== 'object' || schema.type !== 'object') {
     return { type: 'object', properties: {} };
@@ -318,8 +330,7 @@ async function createStdioClient(
       if (res.error) throw new Error(res.error.message ?? 'MCP tools/list error');
       const rawTools = res.result?.tools;
       if (!Array.isArray(rawTools)) return [];
-      return rawTools
-        .filter((t): t is McpToolDef => Boolean(t && typeof t === 'object' && typeof (t as McpToolDef).name === 'string'));
+      return rawTools.map(normalizeToolDef).filter((t): t is McpToolDef => t !== null);
     },
     callTool: async (name, args, callSignal) => {
       const res = await request('tools/call', { name, arguments: args ?? {} }, callSignal);
@@ -382,8 +393,7 @@ async function createHttpClient(
       if (res?.error) throw new Error(res.error.message ?? 'MCP HTTP tools/list error');
       const rawTools = res?.result?.tools;
       if (!Array.isArray(rawTools)) return [];
-      return rawTools
-        .filter((t): t is McpToolDef => Boolean(t && typeof t === 'object' && typeof (t as McpToolDef).name === 'string'));
+      return rawTools.map(normalizeToolDef).filter((t): t is McpToolDef => t !== null);
     },
     callTool: async (name, args, callSignal) => {
       const res = await post({

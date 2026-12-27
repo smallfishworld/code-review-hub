@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import type { CredentialService } from '../../crypto/credentialService.js';
-import { resolveProvider, type OcrProviderSettings } from '../../providers/ocrProviderConfig.js';
+import { allowsEmptyApiKey, resolveProvider, type OcrProviderSettings } from '../../providers/ocrProviderConfig.js';
 import type {
   EngineCapabilities, EngineProbe, EngineRawResult, NormalizedReport, PrepareContext,
   PrepareResult, ReviewEngine, ReviewRequest,
@@ -62,7 +62,7 @@ export class PiEngine implements ReviewEngine {
     const id = task.providerId ?? pickPiProvider(this.db, task.repoId).providerId;
     const provider = resolveProvider(this.db, this.credentials, id);
     if (!provider || !PI_PROTOCOLS.has(provider.protocol)) throw new Error('Pi 模型不存在或协议不受支持');
-    if (!provider.apiKey?.trim()) throw new Error('Pi 模型缺少 API 密钥');
+    if (!provider.apiKey?.trim() && !allowsEmptyApiKey(provider.apiBase)) throw new Error('Pi 模型缺少 API 密钥');
     this.provider = provider;
     const controller = new AbortController();
     this.clearDeadline = startPiTimer(this.config.timeoutSec, () => controller.abort(new Error('Pi 评审超时')));

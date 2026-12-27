@@ -1,5 +1,24 @@
 import type Database from 'better-sqlite3';
 import type { MemoryEntry, MemoryStore } from './store.js';
+import { matchesScope } from './suppressFilter.js';
+
+export { matchesScope } from './suppressFilter.js';
+
+export const KIND_LABEL: Record<string, string> = {
+  architecture: '项目架构',
+  convention: '项目约定',
+  pitfall: '已知坑点',
+  suppression: '已确认误报（评审时无需重复报告此类问题）',
+  history: '历史修复',
+  glossary: '术语表',
+};
+
+export const ACCEPTED_RISK_NOTICE = [
+  '评审已接受的风险时，先核对原问题的位置、行为和触发条件，再用当前代码验证不修复原因是否仍适用。原评审行号用于辅助定位。',
+  '确认是同一问题后，仅在有证据表明原理由已失效，或触发条件、影响范围、严重程度发生实质变化时重新报告，并在报告中说明变化及证据。',
+  '这项判断仅适用于已匹配的原问题。其他问题按常规标准评审。',
+  '',
+];
 
 interface AcceptedRisk {
   file: string | null;
@@ -57,24 +76,38 @@ export class MemoryRetrieval {
         consider(entry); // 全仓库作用域
         continue;
       }
-      const hit = input.changedFiles.some(
-        (f) => f.startsWith(entry.scope!) || entry.scope!.startsWith(f + '/')
-      );
+      const hit = input.changedFiles.some((f) => matchesScope(f, entry.scope));
       if (hit) consider(entry);
     }
 
-    // 2) full-text match on identifiers / file names
-    const terms = [...input.identifiers.slice(0, 40), ...input.changedFiles.slice(0, 20)]
-      .map((t) => t.trim())
-      .filter((t) => t.length >= 3);
-    if (terms.length > 0) {
-      const matched = this.store.ftsAvailable()
-        ? this.ftsMatch(repoId, terms)
-        : this.likeMatch(repoId, terms);
-      for (const e of matched) consider(e);
+    // 2) full-text match on identifiers / file names / basenames
+    const basenames = input.changedFiles
+      .slice(0, 20)
+      .map((f) => normalizePath(f).split('/').pop() ?? '')
+      .filter(Boolean);
+    const allTerms = [...new Set([
+      ...input.identifiers.slice(0, 40),
+      ...input.changedFiles.slice(0, 20),
+      ...basenames,
+    ].map((t) => t.trim()).filter(Boolean))];
+    const longTerms = allTerms.filter((t) => t.length >= 3);
+    const shortCjkTerms = allTerms.filter((t) => t.length === 2 && hasNonAscii(t));
+
+    if (this.store.ftsAvailable()) {
+      if (longTerms.length > 0) {
+        for (const e of this.ftsMatch(repoId, longTerms)) consider(e);
+      }
+      if (shortCjkTerms.length > 0) {
+        for (const e of this.likeMatch(repoId, shortCjkTerms)) consider(e);
+      }
+    } else {
+      const likeTerms = [...longTerms, ...shortCjkTerms];
+      if (likeTerms.length > 0) {
+        for (const e of this.likeMatch(repoId, likeTerms)) consider(e);
+      }
     }
 
-    // 3) score + budget truncation
+    // 3) score + budget truncation (accounting for rendered header/wrapper cost)
     const scored = rankEntries([...candidates.values()], Date.now());
     const matchesChangedFile = (entry: ReviewMemoryEntry) =>
       Number(entry.acceptedRisk?.file != null && changedFiles.has(entry.acceptedRisk.file));
@@ -82,13 +115,20 @@ export class MemoryRetrieval {
       matchesChangedFile(b.entry) - matchesChangedFile(a.entry) || b.score - a.score
     );
 
+    const baseHeaderCost = estimateTokens(renderMemoryHeader(Math.max(1, scored.length)).join('\n') + '\n');
+    const riskHeaderCost = estimateTokens(ACCEPTED_RISK_NOTICE.join('\n') + '\n');
     const picked: ReviewMemoryEntry[] = [];
     let used = 0;
+    let hasRiskHeader = false;
     for (const s of scored) {
-      const cost = estimateTokens(renderEntry(s.entry));
-      if (used + cost > budget) continue;
+      const entryCost = estimateTokens(renderMemoryEntryBlock(s.entry).join('\n') + '\n');
+      const headerDelta =
+        (picked.length === 0 ? baseHeaderCost : 0) +
+        (!hasRiskHeader && s.entry.acceptedRisk ? riskHeaderCost : 0);
+      if (used + headerDelta + entryCost > budget) continue;
       picked.push(s.entry);
-      used += cost;
+      used += headerDelta + entryCost;
+      if (s.entry.acceptedRisk) hasRiskHeader = true;
     }
     return picked;
   }
@@ -109,36 +149,40 @@ export class MemoryRetrieval {
     ]));
   }
 
-  /** FTS5 MATCH over title/body; each term quoted (FTS5 operator chars). */
+  /** FTS5 MATCH over title/body; batched OR queries (up to 20 terms per query). */
   private ftsMatch(repoId: number, terms: string[]): MemoryEntry[] {
     const out: MemoryEntry[] = [];
-    for (const term of terms) {
-      const quoted = `"${term.replace(/"/g, '""')}"`;
-      const rows = this.db
-        .prepare(
-          `SELECT memory_entry.* FROM memory_fts
-           JOIN memory_entry ON memory_entry.id = memory_fts.rowid
-           WHERE memory_fts MATCH ? AND memory_entry.repo_id = ? AND memory_entry.status = 'active'
-           LIMIT 10`
-        )
-        .all(quoted, repoId) as Record<string, unknown>[];
+    const stmt = this.db.prepare(
+      `SELECT memory_entry.* FROM memory_fts
+       JOIN memory_entry ON memory_entry.id = memory_fts.rowid
+       WHERE memory_fts MATCH ? AND memory_entry.repo_id = ? AND memory_entry.status = 'active'
+         AND memory_entry.confidence >= 0.3
+       LIMIT 50`
+    );
+    for (let i = 0; i < terms.length; i += 20) {
+      const chunk = terms.slice(i, i + 20);
+      const match = chunk.map((t) => `"${t.replace(/"/g, '""')}"`).join(' OR ');
+      const rows = stmt.all(match, repoId) as Record<string, unknown>[];
       for (const row of rows) out.push(fromRow(row));
     }
     return out;
   }
 
-  /** LIKE fallback when FTS5/trigram is unavailable. */
+  /** Batched LIKE fallback when FTS5/trigram is unavailable (or for 2-char CJK terms). */
   private likeMatch(repoId: number, terms: string[]): MemoryEntry[] {
     const out: MemoryEntry[] = [];
-    for (const term of terms) {
-      const pattern = `%${term}%`;
+    for (let i = 0; i < terms.length; i += 20) {
+      const chunk = terms.slice(i, i + 20);
+      const conds = chunk.map(() => '(title LIKE ? OR body LIKE ?)').join(' OR ');
+      const params: string[] = [];
+      for (const t of chunk) params.push(`%${t}%`, `%${t}%`);
       const rows = this.db
         .prepare(
           `SELECT * FROM memory_entry
-           WHERE repo_id = ? AND status = 'active' AND (title LIKE ? OR body LIKE ?)
-           LIMIT 10`
+           WHERE repo_id = ? AND status = 'active' AND confidence >= 0.3 AND (${conds})
+           LIMIT 50`
         )
-        .all(repoId, pattern, pattern) as Record<string, unknown>[];
+        .all(repoId, ...params) as Record<string, unknown>[];
       for (const row of rows) out.push(fromRow(row));
     }
     return out;
@@ -153,15 +197,24 @@ function fromRow(row: Record<string, unknown>): MemoryEntry {
     scope: (row.scope as string | null) ?? null,
     title: row.title as string,
     body: row.body as string,
-    fingerprint: null,
+    fingerprint: (row.fingerprint as string | null) ?? null,
     confidence: row.confidence as number,
     hits: row.hits as number,
     feedbackCount: row.feedback_count as number,
     status: row.status as MemoryEntry['status'],
-    sourceTaskId: null,
+    tier: row.tier === 'candidate' ? 'candidate' : 'verified',
+    pinned: row.pinned === 1,
+    exposures: typeof row.exposures === 'number' ? row.exposures : 0,
+    symbol: (row.symbol as string | null) ?? null,
+    keywords: (row.keywords as string | null) ?? null,
+    anchorLine: (row.anchor_line as number | null) ?? null,
+    stale: row.stale === 1,
+    supersededByEntryId: (row.superseded_by_entry_id as number | null) ?? null,
+    supersededByWikiId: (row.superseded_by_wiki_id as number | null) ?? null,
+    sourceTaskId: (row.source_task_id as number | null) ?? null,
     createdAt: row.created_at as string,
     updatedAt: row.updated_at as string,
-    lastUsedAt: null,
+    lastUsedAt: (row.last_used_at as string | null) ?? null,
   };
 }
 
@@ -194,6 +247,13 @@ export function estimateTokens(text: string): number {
   return Math.ceil(ascii / 4) + Math.ceil(nonAscii * 1.5);
 }
 
+function hasNonAscii(text: string): boolean {
+  for (let i = 0; i < text.length; i++) {
+    if (text.charCodeAt(i) >= 128) return true;
+  }
+  return false;
+}
+
 function normalizePath(file: string): string {
   return file.replace(/\\/g, '/').replace(/^\.\//, '');
 }
@@ -205,8 +265,18 @@ export function formatAcceptedRiskOrigin(risk: AcceptedRisk): string {
   return `${origin} · ${location}`;
 }
 
-function renderEntry(e: ReviewMemoryEntry): string {
-  const head = `- [${e.kind}] ${e.title}`;
-  if (e.acceptedRisk) return `${head}（${formatAcceptedRiskOrigin(e.acceptedRisk)}）: ${e.body}`;
-  return e.scope ? `${head}（范围 ${e.scope}）: ${e.body}` : `${head}: ${e.body}`;
+export function renderMemoryHeader(count: number): string[] {
+  return [
+    '【项目背景（来自平台项目记忆，供评审参考）】',
+    `共 ${count} 条，按相关性排序：`,
+    '',
+  ];
+}
+
+export function renderMemoryEntryBlock(e: ReviewMemoryEntry): string[] {
+  const kind = e.acceptedRisk ? '已接受的风险' : KIND_LABEL[e.kind] ?? e.kind;
+  const lines = [`### ${kind} — ${e.title}`];
+  if (e.acceptedRisk) lines.push(formatAcceptedRiskOrigin(e.acceptedRisk));
+  lines.push(e.body, '');
+  return lines;
 }

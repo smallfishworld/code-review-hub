@@ -529,6 +529,11 @@ export interface MemoryEntry {
   hits: number;
   feedbackCount: number;
   status: 'active' | 'archived' | 'rejected';
+  tier?: 'candidate' | 'verified';
+  pinned?: boolean;
+  exposures?: number;
+  stale?: boolean;
+  symbol?: string | null;
   sourceTaskId: number | null;
   createdAt: string;
   updatedAt: string;
@@ -538,6 +543,52 @@ export interface MemoryEntry {
 export interface MemoryList {
   ftsAvailable: boolean;
   items: MemoryEntry[];
+}
+
+export interface WikiPage {
+  id: number;
+  repoId: number;
+  slug: string;
+  pageKind: 'index' | 'invariants' | 'module';
+  scope: string | null;
+  title: string;
+  body: string;
+  pinned: boolean;
+  stale: boolean;
+  tokenCost: number;
+  version: number;
+  exposures: number;
+  usefulHits: number;
+  sourceCommit: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface MemoryHealth {
+  staleEntries: number;
+  staleWikiPages: number;
+  candidateEntries: number;
+  highExposureZeroHit: number;
+  overflowModules: { scope: string; slug: string; count: number }[];
+}
+
+export interface MemoryEvolutionLog {
+  id: number;
+  repoId: number;
+  action: string;
+  targetType: 'wiki' | 'entry';
+  targetId: number;
+  taskId: number | null;
+  detail: string;
+  createdAt: string;
+}
+
+export interface MemoryPreview {
+  text: string;
+  tokens: number;
+  budget: number;
+  count: number;
+  wikiCount?: number;
 }
 
 export interface TaskMcpAudit {

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { chatEndpoint, probeHttp } from './providerTester.js';
+import { chatEndpoint, probeHttp, testProvider } from './providerTester.js';
 
 describe('chatEndpoint', () => {
   it('appends the protocol path after an explicit /v1', () => {
@@ -80,5 +80,57 @@ describe('probeHttp', () => {
     expect(res.ok).toBe(false);
     expect(res.message).toContain('ECONNREFUSED');
     expect(res.message).toContain('/v1/chat/completions');
+  });
+
+  it('omits auth headers when apiKey is null for local providers', async () => {
+    const calls: { url: string; init?: RequestInit }[] = [];
+    const fakeFetch = (async (url: string, init?: RequestInit) => {
+      calls.push({ url, init });
+      return new Response('{}', { status: 200 });
+    }) as unknown as typeof fetch;
+    const res = await probeHttp(
+      { ...base, apiBase: 'http://127.0.0.1:11434/v1', apiKey: null, protocol: 'openai' },
+      { fetchImpl: fakeFetch }
+    );
+    expect(res.ok).toBe(true);
+    expect((calls[0].init?.headers as Record<string, string>).authorization).toBeUndefined();
+
+    const anthropicRes = await probeHttp(
+      { ...base, apiBase: 'http://localhost:11434/v1', apiKey: '', protocol: 'anthropic' },
+      { fetchImpl: fakeFetch }
+    );
+    expect(anthropicRes.ok).toBe(true);
+    expect((calls[1].init?.headers as Record<string, string>)['x-api-key']).toBeUndefined();
+  });
+});
+
+describe('testProvider without API key', () => {
+  it('allows direct HTTP probe for local endpoints and rejects public ones', async () => {
+    const fakeFetch = (async () => new Response('{}', { status: 200 })) as unknown as typeof fetch;
+    const localRes = await testProvider(
+      {
+        name: 'ollama',
+        apiBase: 'http://127.0.0.1:11434/v1',
+        model: 'qwen3:1.7b',
+        protocol: 'openai',
+        apiKey: null,
+      },
+      { fetchImpl: fakeFetch }
+    );
+    expect(localRes.ok).toBe(true);
+    expect(localRes.via).toBe('http');
+
+    const publicRes = await testProvider(
+      {
+        name: 'openai',
+        apiBase: 'https://api.openai.com/v1',
+        model: 'gpt-4o',
+        protocol: 'openai',
+        apiKey: null,
+      },
+      { fetchImpl: fakeFetch }
+    );
+    expect(publicRes.ok).toBe(false);
+    expect(publicRes.message).toContain('未配置 API Key');
   });
 });

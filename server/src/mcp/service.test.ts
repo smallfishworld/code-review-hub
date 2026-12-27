@@ -12,7 +12,14 @@ import {
   getMcpServer,
   McpConfigError,
 } from './service.js';
-import { collectEffectiveServers, buildOcrMcpServers, ensureBuiltinMemoryQuery, bridgeScriptPath, recordMcpInjection } from './injector.js';
+import {
+  collectEffectiveServers,
+  buildOcrMcpServers,
+  ensureBuiltinMemoryQuery,
+  bridgeScriptPath,
+  memoryBridgeArgs,
+  recordMcpInjection,
+} from './injector.js';
 import { BUILTIN_MEMORY_QUERY } from '../memory/mcpBridge.js';
 import type Database from 'better-sqlite3';
 
@@ -173,7 +180,7 @@ describe('builtin memory.query server', () => {
     // Absolute runtime path, not bare `node`: the packaged app's private
     // node.exe is not on PATH and Go's os/exec rejects cwd-relative binaries.
     expect(cfg.command).toBe(process.execPath);
-    expect(cfg.args[0]).toBe(bridgeScriptPath());
+    expect(cfg.args).toEqual(memoryBridgeArgs());
     expect(bridgeScriptPath()).toContain('memory-mcp-bridge');
 
     // 用户唯一可控的是 enabled：停用后不再进入生效集合

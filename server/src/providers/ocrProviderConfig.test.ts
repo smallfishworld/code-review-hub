@@ -16,6 +16,7 @@ import {
   resolveRepositoryProvider,
   resolveTaskProvider,
   defaultProviderId,
+  allowsEmptyApiKey,
 } from './ocrProviderConfig.js';
 import { setRepoProviderPool } from './pool.js';
 import type Database from 'better-sqlite3';
@@ -238,5 +239,34 @@ describe('ocr provider config bridge', () => {
     const realms = readSvnSimpleRealms(home);
     expect(realms).toHaveLength(1);
     expect(realms[0].realm).toBe('<https://x> R');
+  });
+
+  it('allows empty API keys only for loopback, local and RFC1918 endpoints', () => {
+    for (const url of [
+      'http://localhost:11434/v1',
+      'http://127.0.0.1:11434/v1',
+      'http://[::1]:11434/v1',
+      'http://0.0.0.0:11434/v1',
+      'http://host.docker.internal:11434/v1',
+      'http://ollama.local:11434/v1',
+      'http://dev.localhost:8080/v1',
+      'http://192.168.1.10:8000/v1',
+      'http://10.0.0.5:8000/v1',
+      'http://172.16.0.1:8000/v1',
+      'https://172.31.255.254/v1',
+    ]) {
+      expect(allowsEmptyApiKey(url), url).toBe(true);
+    }
+    for (const url of [
+      'https://api.openai.com/v1',
+      'https://172.32.0.1/v1',
+      'https://172.15.0.1/v1',
+      'https://192.169.1.1/v1',
+      'ftp://127.0.0.1/v1',
+      'unused',
+      '',
+    ]) {
+      expect(allowsEmptyApiKey(url), url).toBe(false);
+    }
   });
 });

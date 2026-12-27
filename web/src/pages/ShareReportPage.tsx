@@ -266,6 +266,27 @@ function ShareReportView({ token }: { token: string }) {
     }
   };
 
+  const revokeFeedback = async (issueId: number) => {
+    setBusyIssue(issueId);
+    try {
+      const res = await fetch(
+        `/api/share/${encodeURIComponent(token)}/feedback/${issueId}`,
+        { method: 'DELETE' }
+      );
+      if (!res.ok) {
+        const body = (await res.json().catch(() => ({}))) as { message?: string };
+        flash.fail(body.message ?? `撤销失败（HTTP ${res.status}）`);
+        return;
+      }
+      setData(await load());
+      flash.ok('已撤销反馈');
+    } catch (e) {
+      flash.fail((e as Error).message || '撤销失败，请稍后重试');
+    } finally {
+      setBusyIssue(null);
+    }
+  };
+
   const askReason = (issueId: number, verdict: 'false_positive' | 'wont_fix') => {
     setReason('');
     setFeedbackError('');
@@ -625,9 +646,19 @@ function ShareReportView({ token }: { token: string }) {
                           </td>
                           <td className="actions-cell">
                             {issue.feedback ? (
-                              <span className={`tag verdict-${issue.feedback.verdict}`}>
-                                {VERDICT_LABELS[issue.feedback.verdict] ?? issue.feedback.verdict}
-                              </span>
+                              <div className="row-actions">
+                                <span className={`tag verdict-${issue.feedback.verdict}`}>
+                                  {VERDICT_LABELS[issue.feedback.verdict] ?? issue.feedback.verdict}
+                                </span>
+                                <button
+                                  type="button"
+                                  className="link"
+                                  disabled={busyIssue === issue.id}
+                                  onClick={() => void revokeFeedback(issue.id)}
+                                >
+                                  撤销
+                                </button>
+                              </div>
                             ) : (
                               <div className="row-actions">
                                 <button

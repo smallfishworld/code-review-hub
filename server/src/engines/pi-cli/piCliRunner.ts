@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { OcrProviderSettings } from '../../providers/ocrProviderConfig.js';
+import { allowsEmptyApiKey, type OcrProviderSettings } from '../../providers/ocrProviderConfig.js';
 import type { TaskSpawnHandler } from '../../tasks/taskQueue.js';
 import type { EngineProbe, NormalizedReport } from '../types.js';
 import { probeDependency } from '../../deps/detector.js';
@@ -58,7 +58,7 @@ export function buildPiCliModelsJson(
     providers: {
       [providerKey]: {
         baseUrl: urls.sdkBaseUrl,
-        apiKey: provider.apiKey?.trim() ?? '',
+        apiKey: provider.apiKey?.trim() || (allowsEmptyApiKey(provider.apiBase) ? 'local-no-key' : ''),
         api,
         models: [
           {

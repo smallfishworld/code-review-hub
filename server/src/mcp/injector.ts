@@ -1,8 +1,12 @@
 import type Database from 'better-sqlite3';
+import { createRequire } from 'node:module';
 import { dirname, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { BUILTIN_MEMORY_QUERY } from '../memory/mcpBridge.js';
 import { BUILTIN_CODEGRAPH, codeGraphBridgeArgs } from './codeGraph.js';
+
+const require = createRequire(import.meta.url);
+const sourceRun = import.meta.url.endsWith('.ts');
 
 /**
  * MCP injection for a review task (openspec mcp-integration spec).
@@ -85,7 +89,12 @@ export function collectEffectiveServers(
  */
 export function buildOcrMcpServers(
   servers: EffectiveMcpServer[],
-  ctx?: { dataDir: string; repoId: number; codeGraphArgs?: [string, string] }
+  ctx?: {
+    dataDir: string;
+    repoId: number;
+    codeGraphArgs?: [string, string];
+    memoryHitLogPath?: string;
+  }
 ): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   for (const s of servers) {
@@ -97,6 +106,9 @@ export function buildOcrMcpServers(
       const envEntries = Object.entries(env).map(([k, v]) => `${k}=${String(v)}`);
       if (ctx && s.name === BUILTIN_MEMORY_QUERY) {
         envEntries.push(`CRP_DATA_DIR=${ctx.dataDir}`, `CRP_REPO_ID=${String(ctx.repoId)}`);
+        if (ctx.memoryHitLogPath) {
+          envEntries.push(`CRP_MEMORY_HIT_LOG=${ctx.memoryHitLogPath}`);
+        }
       }
       out[s.name] = {
         command: s.config.command,
@@ -142,6 +154,14 @@ export function bridgeScriptPath(importerUrl = import.meta.url): string {
   return resolve(here, '../memory-mcp-bridge.js');
 }
 
+/** Dual-mode spawn args for the memory MCP bridge (mirrors codeGraphBridgeArgs). */
+export function memoryBridgeArgs(): string[] {
+  const extension = sourceRun ? 'ts' : 'js';
+  const entry = fileURLToPath(new URL(`../memory-mcp-bridge.${extension}`, import.meta.url));
+  // Node's ESM --import requires a file URL for Windows drive-letter paths.
+  return sourceRun ? ['--import', pathToFileURL(require.resolve('tsx')).href, entry] : [entry];
+}
+
 /**
  * Ensure the builtin memory.query MCP server row exists (project-memory spec:
  * 记忆查询 MCP 桥 / mcp-integration spec: 内置记忆查询桥的自动附加). The row is
@@ -158,7 +178,7 @@ export function ensureBuiltinMemoryQuery(db: Database.Database): void {
   // ensureBuiltinCodeGraph above.
   const config = JSON.stringify({
     command: process.execPath,
-    args: [bridgeScriptPath()],
+    args: memoryBridgeArgs(),
     env: {},
   });
   const existing = db

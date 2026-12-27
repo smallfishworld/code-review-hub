@@ -383,6 +383,19 @@ function TaskDetail({ taskId }: { taskId: number }) {
     }
   };
 
+  const revokeFeedback = async (issueId: number) => {
+    setBusy(true);
+    try {
+      await api.del(`/api/tasks/${taskId}/feedback/${issueId}`);
+      await report.reload();
+      flash.ok(t('tasks.detail.feedbackRevoked'));
+    } catch (err) {
+      flash.fail(errorText(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const status = task.data?.status;
   const active = status === 'queued' || status === 'running';
   const reloadTask = task.reload;
@@ -712,7 +725,22 @@ function TaskDetail({ taskId }: { taskId: number }) {
                       </td>
                       <td className="actions-cell">
                         {issue.feedback ? (
-                          <span className="tag">{t(FEEDBACK_KEYS[issue.feedback.verdict])}</span>
+                          <div className="row-actions">
+                            <span className="tag">{t(FEEDBACK_KEYS[issue.feedback.verdict])}</span>
+                            {canFeedback && (
+                              <button
+                                type="button"
+                                className="link"
+                                disabled={busy}
+                                onClick={() => void revokeFeedback(issue.id)}
+                              >
+                                {t('tasks.detail.revokeFeedback')}
+                                <span className="visually-hidden">
+                                  {t('tasks.detail.srIssue', { id: issue.id })}
+                                </span>
+                              </button>
+                            )}
+                          </div>
                         ) : canFeedback ? (
                           <div className="row-actions">
                             <button

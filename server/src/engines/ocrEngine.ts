@@ -232,7 +232,19 @@ export class OcrEngine implements ReviewEngine {
         .split(/\r?\n/)
         .map(normalize)
         .filter((l) => l.length > 0);
-      return { changedFiles: files, identifiers: sampleIdentifiers(files, []) };
+      let addedLines: string[];
+      try {
+        const diff = await runSvn(
+          ['diff', '--change', rev, wcDir],
+          { username: ctx.auth.username, password: ctx.auth.password },
+          { ...opts, timeoutMs: 30_000, maxStdoutBytes: 64 * 1024, env: homeEnv }
+        );
+        addedLines = diff.stdout.split(/\r?\n/).filter((l) => l.startsWith('+') && !l.startsWith('+++'));
+      } catch {
+        ctx.signal?.throwIfAborted();
+        addedLines = [];
+      }
+      return { changedFiles: files, identifiers: sampleIdentifiers(files, addedLines) };
     }
     // Compare merge commits against their first parent, as the monitor does.
     const gitOpts = {

@@ -269,20 +269,30 @@ export class ReportService {
     const matches = matchSuppressions(
       this.db,
       task.repo_id,
-      issues.map((i) => ({ file: i.file, category: i.category, description: i.description }))
+      issues.map((i) => ({ file: i.file, line: i.line, category: i.category, description: i.description }))
     );
     const mark = this.db.prepare(
       'UPDATE report_issue SET suppressed = 1, suppressed_by = ? WHERE id = ? AND suppressed = 0'
     );
+    const hitMemory = this.db.prepare(
+      `UPDATE memory_entry
+       SET hits = hits + 1, last_used_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+       WHERE id = ?`
+    );
     let count = 0;
+    const hitIds = new Set<number>();
     const tx = this.db.transaction(() => {
       issues.forEach((issue, idx) => {
         const memoryId = matches[idx];
         if (memoryId !== null && memoryId !== undefined) {
-          mark.run(memoryId, issue.id);
-          count++;
+          const info = mark.run(memoryId, issue.id);
+          if (info.changes > 0) {
+            count++;
+            hitIds.add(memoryId);
+          }
         }
       });
+      for (const id of hitIds) hitMemory.run(id);
     });
     tx();
     return count;

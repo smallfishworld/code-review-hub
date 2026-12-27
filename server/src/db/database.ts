@@ -4,7 +4,7 @@ import { join } from 'node:path';
 
 export type RepoType = 'svn' | 'git';
 
-export const SCHEMA_VERSION = 23;
+export const SCHEMA_VERSION = 24;
 
 /**
  * Ordered, append-only list of migrations. Each entry runs once, tracked in
@@ -811,6 +811,13 @@ const MIGRATIONS: {
       `);
     },
   },
+  {
+    version: 24,
+    name: 'project-memory-v2-wiki-and-lifecycle',
+    up: (db) => {
+      addMemoryV2Tables(db);
+    },
+  },
 ];
 
 export class DatabaseError extends Error {}
@@ -1045,4 +1052,85 @@ function addIssueColumns(db: Database.Database): void {
     db,
     'ALTER TABLE report_issue ADD COLUMN suppressed_by INTEGER REFERENCES memory_entry(id) ON DELETE SET NULL'
   );
+}
+
+/** v24: Memory 2.0 tiered wiki pages, entry lifecycle columns, task changed_files, evolution log. */
+function addMemoryV2Tables(db: Database.Database): void {
+  db.exec(`
+    CREATE TABLE memory_wiki_page (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      repo_id INTEGER NOT NULL REFERENCES repo(id) ON DELETE CASCADE,
+      slug TEXT NOT NULL,
+      page_kind TEXT NOT NULL CHECK (page_kind IN ('index','invariants','module')),
+      scope TEXT,
+      title TEXT NOT NULL,
+      body TEXT NOT NULL,
+      pinned INTEGER NOT NULL DEFAULT 0,
+      stale INTEGER NOT NULL DEFAULT 0,
+      token_cost INTEGER NOT NULL DEFAULT 0,
+      version INTEGER NOT NULL DEFAULT 1,
+      exposures INTEGER NOT NULL DEFAULT 0,
+      useful_hits INTEGER NOT NULL DEFAULT 0,
+      source_commit TEXT,
+      created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+      updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+      UNIQUE (repo_id, slug)
+    );
+    CREATE INDEX idx_wiki_repo_kind ON memory_wiki_page(repo_id, page_kind, stale);
+    CREATE INDEX idx_wiki_repo_scope ON memory_wiki_page(repo_id, scope);
+  `);
+
+  const ftsRow = db
+    .prepare("SELECT value FROM setting WHERE key = 'memory_fts_available'")
+    .get() as { value: string } | undefined;
+  if (ftsRow?.value === '1') {
+    db.exec(`
+      CREATE VIRTUAL TABLE memory_wiki_fts USING fts5(
+        title, body, content='memory_wiki_page', content_rowid='id', tokenize='trigram'
+      );
+      CREATE TRIGGER memory_wiki_fts_ai AFTER INSERT ON memory_wiki_page BEGIN
+        INSERT INTO memory_wiki_fts(rowid, title, body) VALUES (new.id, new.title, new.body);
+      END;
+      CREATE TRIGGER memory_wiki_fts_ad AFTER DELETE ON memory_wiki_page BEGIN
+        INSERT INTO memory_wiki_fts(memory_wiki_fts, rowid, title, body)
+          VALUES ('delete', old.id, old.title, old.body);
+      END;
+      CREATE TRIGGER memory_wiki_fts_au AFTER UPDATE ON memory_wiki_page BEGIN
+        INSERT INTO memory_wiki_fts(memory_wiki_fts, rowid, title, body)
+          VALUES ('delete', old.id, old.title, old.body);
+        INSERT INTO memory_wiki_fts(rowid, title, body) VALUES (new.id, new.title, new.body);
+      END;
+    `);
+  }
+
+  db.exec(`
+    ALTER TABLE memory_entry ADD COLUMN tier TEXT NOT NULL DEFAULT 'verified' CHECK (tier IN ('candidate','verified'));
+    ALTER TABLE memory_entry ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE memory_entry ADD COLUMN exposures INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE memory_entry ADD COLUMN symbol TEXT;
+    ALTER TABLE memory_entry ADD COLUMN keywords TEXT;
+    ALTER TABLE memory_entry ADD COLUMN anchor_line INTEGER;
+    ALTER TABLE memory_entry ADD COLUMN stale INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE memory_entry ADD COLUMN superseded_by_entry_id INTEGER REFERENCES memory_entry(id) ON DELETE SET NULL;
+    ALTER TABLE memory_entry ADD COLUMN superseded_by_wiki_id INTEGER REFERENCES memory_wiki_page(id) ON DELETE SET NULL;
+    UPDATE memory_entry SET tier = 'candidate' WHERE kind != 'suppression' AND feedback_count = 0 AND confidence < 0.5;
+
+    ALTER TABLE task ADD COLUMN changed_files TEXT;
+
+    CREATE TABLE memory_evolution_log (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      repo_id INTEGER NOT NULL REFERENCES repo(id) ON DELETE CASCADE,
+      action TEXT NOT NULL CHECK (action IN (
+        'wiki_bootstrap','wiki_revise','candidate_created','candidate_promoted',
+        'implicit_fix_verified','bugfix_commit_learned','compaction_merged',
+        'confidence_decayed','dead_scope_archived','exposure_demoted'
+      )),
+      target_type TEXT NOT NULL CHECK (target_type IN ('wiki','entry')),
+      target_id INTEGER NOT NULL,
+      task_id INTEGER REFERENCES task(id) ON DELETE SET NULL,
+      detail TEXT NOT NULL,
+      created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+    );
+    CREATE INDEX idx_mem_evo_repo_time ON memory_evolution_log(repo_id, created_at DESC);
+  `);
 }

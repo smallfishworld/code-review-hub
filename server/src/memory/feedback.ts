@@ -1,12 +1,26 @@
 import type Database from 'better-sqlite3';
-import { issueFingerprint } from './suppressFilter.js';
+import {
+  extractIssueFeatures,
+  findMatchingSuppression,
+  issueFingerprint,
+  keywordJaccard,
+} from './suppressFilter.js';
+import { matchesScope } from './suppressFilter.js';
 import { MemoryStore, type MemoryEntry } from './store.js';
 
 /**
- * Issue feedback loop (project-memory spec): 「误报」aggregates into a
- * suppression entry keyed by fingerprint (feedback_count escalates confidence
- * every 3rd confirmation). 「已修复」writes a history entry, and 「不修复」
- * records an accepted risk as a pitfall. Repeating a verdict is idempotent.
+ * Issue feedback loop 2.0:
+ * - `false_positive`: matches existing suppression via multi-dimensional V2
+ *   matcher (aggregating reworded reports) or creates a verified suppression
+ *   with symbol/keywords/anchorLine. Feedback count boosts confidence every 3rd
+ *   confirmation.
+ * - `fixed`: no longer spams `history` rows; promotes injected `candidate`
+ *   entries matching `issue.file`, and crystallizes a verified `pitfall` when
+ *   `saveAsPitfall` is set or >= 2 `fixed` feedbacks accumulate for the same
+ *   module scope + category.
+ * - `wont_fix`: records an accepted risk as a verified `pitfall` with symbol /
+ *   keywords / anchorLine.
+ * - Supports `revokeFeedback` and atomic `overwrite: true` rollback.
  */
 
 export class FeedbackError extends Error {
@@ -31,6 +45,8 @@ export interface FeedbackInput {
   issueId: number;
   verdict: FeedbackVerdict;
   note?: string;
+  overwrite?: boolean;
+  saveAsPitfall?: boolean;
   operator?: FeedbackOperator;
 }
 
@@ -40,6 +56,11 @@ export interface FeedbackOutcome {
   /** What happened to the memory entry: created | reinforced | none. */
   memoryAction: 'created' | 'reinforced' | 'none';
   memory: MemoryEntry | null;
+}
+
+export interface RevokeFeedbackOutcome {
+  revoked: boolean;
+  rolledBackMemoryId: number | null;
 }
 
 const CONFIRM_STEP = 3; // 每 3 次人工确认提升一次置信度
@@ -62,6 +83,80 @@ export function processFeedback(
   return db.transaction(writeFeedback).immediate(db, store, taskId, { ...input, note });
 }
 
+/** Revoke a non-'valid' feedback verdict and roll back its linked memory entry. */
+export function revokeFeedback(
+  db: Database.Database,
+  store: MemoryStore,
+  taskId: number,
+  issueId: number
+): RevokeFeedbackOutcome {
+  return db.transaction(doRevokeFeedback).immediate(db, store, taskId, issueId);
+}
+
+function doRevokeFeedback(
+  db: Database.Database,
+  store: MemoryStore,
+  taskId: number,
+  issueId: number
+): RevokeFeedbackOutcome {
+  const existing = db
+    .prepare(
+      `SELECT id, verdict, memory_id FROM review_feedback
+       WHERE task_id = ? AND issue_id = ? AND verdict != 'valid'
+       ORDER BY id DESC LIMIT 1`
+    )
+    .get(taskId, issueId) as
+    | { id: number; verdict: FeedbackVerdict; memory_id: number | null }
+    | undefined;
+  if (!existing) return { revoked: false, rolledBackMemoryId: null };
+
+  rollbackFeedbackRow(db, store, existing);
+  return { revoked: true, rolledBackMemoryId: existing.memory_id };
+}
+
+function rollbackFeedbackRow(
+  db: Database.Database,
+  store: MemoryStore,
+  row: { id: number; verdict: FeedbackVerdict; memory_id: number | null }
+): void {
+  db.prepare('DELETE FROM review_feedback WHERE id = ?').run(row.id);
+  if (!row.memory_id) return;
+  const entry = store.get(row.memory_id);
+  if (!entry) return;
+  const refs = (
+    db.prepare('SELECT COUNT(*) AS n FROM review_feedback WHERE memory_id = ?').get(row.memory_id) as {
+      n: number;
+    }
+  ).n;
+
+  if (row.verdict === 'false_positive') {
+    const nextCount = Math.max(0, entry.feedbackCount - 1);
+    bumpFeedbackCount(db, row.memory_id, nextCount);
+    if (nextCount === 0 && refs === 0) {
+      store.update(row.memory_id, { status: 'archived' });
+    }
+  } else if ((row.verdict === 'wont_fix' || row.verdict === 'fixed') && refs === 0) {
+    store.update(row.memory_id, { status: 'archived' });
+  }
+}
+
+function modulePrefix(file: string | null): string | null {
+  if (!file) return null;
+  const parts = file.trim().replace(/\\/g, '/').replace(/^\.\//, '').split('/').filter(Boolean);
+  if (parts.length === 0) return null;
+  return parts.slice(0, 2).join('/');
+}
+
+function serializeKeywords(keywords: string[], category: string | null): string | null {
+  const tokens: string[] = [];
+  if (category && category.trim()) tokens.push(`cat:${category.trim().toLowerCase()}`);
+  for (const kw of keywords) {
+    const low = kw.trim().toLowerCase();
+    if (low && !tokens.includes(low)) tokens.push(low);
+  }
+  return tokens.length > 0 ? tokens.join(',') : null;
+}
+
 function writeFeedback(
   db: Database.Database,
   store: MemoryStore,
@@ -74,12 +169,12 @@ function writeFeedback(
   if (!task) throw new FeedbackError('任务不存在', 404);
   const issue = db
     .prepare(
-      `SELECT ri.id, ri.file, ri.category, ri.description
+      `SELECT ri.id, ri.file, ri.line, ri.category, ri.description
        FROM report_issue ri JOIN report r ON r.id = ri.report_id
        WHERE ri.id = ? AND r.task_id = ?`
     )
     .get(input.issueId, taskId) as
-    | { id: number; file: string | null; category: string | null; description: string }
+    | { id: number; file: string | null; line: number | null; category: string | null; description: string }
     | undefined;
   if (!issue) throw new FeedbackError('该任务下不存在此 issue', 404);
 
@@ -94,21 +189,33 @@ function writeFeedback(
     | undefined;
   if (existing) {
     if (existing.verdict !== input.verdict) {
-      throw new FeedbackError('此问题已记录其他处理结果', 409);
+      if (!input.overwrite) {
+        throw new FeedbackError('此问题已记录其他处理结果', 409);
+      }
+      rollbackFeedbackRow(db, store, existing);
+    } else {
+      const memory = existing.memory_id ? store.get(existing.memory_id) : null;
+      return {
+        feedbackId: existing.id,
+        memoryId: existing.memory_id,
+        memoryAction: 'none',
+        memory,
+      };
     }
-    const memory = existing.memory_id ? store.get(existing.memory_id) : null;
-    return {
-      feedbackId: existing.id,
-      memoryId: existing.memory_id,
-      memoryAction: 'none',
-      memory,
-    };
   }
 
   let memoryId: number | null = null;
   let action: FeedbackOutcome['memoryAction'] = 'none';
   const description = issue.description.replace(/\s+/g, ' ').trim();
   const noteTitle = input.note?.replace(/\s+/g, ' ');
+  const feat = extractIssueFeatures({
+    file: issue.file,
+    line: issue.line,
+    category: issue.category,
+    description: issue.description,
+  });
+  const serializedKeywords = serializeKeywords(feat.keywords, issue.category);
+
   if (input.verdict === 'false_positive') {
     const fp = issueFingerprint({
       file: issue.file,
@@ -116,56 +223,140 @@ function writeFeedback(
       description: issue.description,
     });
     if (fp) {
-      const found = db
-        .prepare(
-          `SELECT id FROM memory_entry
-           WHERE repo_id = ? AND kind = 'suppression' AND fingerprint = ? AND status IN ('active','archived')
-           ORDER BY id LIMIT 1`
-        )
-        .get(task.repo_id, fp) as { id: number } | undefined;
-      if (found) {
-        const entry = store.get(found.id)!;
+      const matchedId = findMatchingSuppression(db, task.repo_id, {
+        file: issue.file,
+        line: issue.line,
+        category: issue.category,
+        description: issue.description,
+      });
+      const fallbackRow =
+        matchedId === null
+          ? (db
+              .prepare(
+                `SELECT id FROM memory_entry
+                 WHERE repo_id = ? AND kind = 'suppression' AND fingerprint = ? AND status IN ('active','archived')
+                 ORDER BY id LIMIT 1`
+              )
+              .get(task.repo_id, fp) as { id: number } | undefined)
+          : undefined;
+      const targetId = matchedId ?? fallbackRow?.id ?? null;
+
+      if (targetId !== null) {
+        const entry = store.get(targetId)!;
         const count = entry.feedbackCount + 1;
         const confidence =
           count % CONFIRM_STEP === 0
             ? Math.min(CONFIDENCE_MAX, entry.confidence + CONFIDENCE_STEP)
             : entry.confidence;
-        store.update(found.id, {
+        store.update(targetId, {
           status: entry.status === 'archived' ? 'active' : entry.status,
+          tier: 'verified',
           confidence,
+          symbol: entry.symbol ?? feat.symbol,
+          keywords: entry.keywords ?? serializedKeywords,
+          anchorLine: entry.anchorLine ?? issue.line,
         });
-        bumpFeedbackCount(db, found.id, count);
-        memoryId = found.id;
+        bumpFeedbackCount(db, targetId, count);
+        memoryId = targetId;
         action = 'reinforced';
       } else {
         const entry = store.create({
           repoId: task.repo_id,
           kind: 'suppression',
-          scope: issue.file ? issue.file.replace(/\\/g, '/').split('/').slice(0, 2).join('/') : null,
+          scope: modulePrefix(issue.file),
           title: noteTitle || description.slice(0, 60) || '误报模式',
           body: issue.description,
           fingerprint: fp,
           confidence: 0.7,
+          tier: 'verified',
+          symbol: feat.symbol,
+          keywords: serializedKeywords,
+          anchorLine: issue.line,
           sourceTaskId: taskId,
         });
-        // 新建的 suppression 本身就是第 1 次人工确认
         bumpFeedbackCount(db, entry.id, 1);
         memoryId = entry.id;
         action = 'created';
       }
     }
   } else if (input.verdict === 'fixed') {
-    const entry = store.create({
-      repoId: task.repo_id,
-      kind: 'history',
-      scope: issue.file ?? null,
-      title: noteTitle || description.slice(0, 60) || '已修复问题',
-      body: issue.description,
-      confidence: 0.6,
-      sourceTaskId: taskId,
-    });
-    memoryId = entry.id;
-    action = 'created';
+    // Promote any candidate entries injected into this task matching issue.file
+    if (issue.file) {
+      const injectedCandidates = db
+        .prepare(
+          `SELECT me.id, me.scope, me.confidence
+           FROM memory_injection mi
+           JOIN memory_entry me ON me.id = mi.memory_id
+           WHERE mi.task_id = ? AND me.repo_id = ? AND me.status = 'active' AND me.tier = 'candidate'`
+        )
+        .all(taskId, task.repo_id) as { id: number; scope: string | null; confidence: number }[];
+      for (const cand of injectedCandidates) {
+        if (!matchesScope(issue.file, cand.scope)) continue;
+        store.update(
+          cand.id,
+          { tier: 'verified', confidence: Math.max(cand.confidence, 0.65) },
+          task.repo_id
+        );
+        store.logEvolution({
+          repoId: task.repo_id,
+          action: 'candidate_promoted',
+          targetType: 'entry',
+          targetId: cand.id,
+          taskId,
+          detail: `promoted by fixed feedback on issue #${issue.id}`,
+        });
+      }
+    }
+
+    const scopePrefix = modulePrefix(issue.file);
+    let shouldCrystallize = input.saveAsPitfall === true;
+    if (!shouldCrystallize && scopePrefix) {
+      const priorFixed = db
+        .prepare(
+          `SELECT ri.file, ri.category
+           FROM review_feedback rf
+           JOIN report_issue ri ON ri.id = rf.issue_id
+           JOIN task t ON t.id = rf.task_id
+           WHERE t.repo_id = ? AND rf.verdict = 'fixed'`
+        )
+        .all(task.repo_id) as { file: string | null; category: string | null }[];
+      const sameModuleCat = priorFixed.filter(
+        (r) =>
+          modulePrefix(r.file) === scopePrefix &&
+          (r.category ?? '').trim().toLowerCase() === (issue.category ?? '').trim().toLowerCase()
+      ).length;
+      // Including the current click -> >= 2 total
+      if (sameModuleCat + 1 >= 2) {
+        const existingPitfalls = store
+          .list(task.repo_id, { kind: 'pitfall', status: 'active' })
+          .filter((p) => !scopePrefix || matchesScope(issue.file ?? scopePrefix, p.scope));
+        const dup = existingPitfalls.some((p) => {
+          const pKws = p.keywords
+            ? p.keywords.split(',').filter((k) => !k.startsWith('cat:'))
+            : extractIssueFeatures({ description: `${p.title} ${p.body}` }).keywords;
+          return keywordJaccard(feat.keywords, pKws) >= 0.5;
+        });
+        if (!dup) shouldCrystallize = true;
+      }
+    }
+
+    if (shouldCrystallize) {
+      const entry = store.create({
+        repoId: task.repo_id,
+        kind: 'pitfall',
+        scope: scopePrefix ?? issue.file ?? null,
+        title: noteTitle || description.slice(0, 60) || '高频修复坑点',
+        body: issue.description,
+        confidence: 0.65,
+        tier: 'verified',
+        symbol: feat.symbol,
+        keywords: serializedKeywords,
+        anchorLine: issue.line,
+        sourceTaskId: taskId,
+      });
+      memoryId = entry.id;
+      action = 'created';
+    }
   } else if (input.verdict === 'wont_fix') {
     const reason = (input.note ?? '').split(/\r?\n/).map((line) => `> ${line}`).join('\n');
     const entry = store.create({
@@ -175,6 +366,10 @@ function writeFeedback(
       title: `不修复 #${issue.id} · ${description.slice(0, 60)}`,
       body: `已确认的问题：${description.slice(0, 300)}\n\n不修复原因：\n${reason}`,
       confidence: 0.7,
+      tier: 'verified',
+      symbol: feat.symbol,
+      keywords: serializedKeywords,
+      anchorLine: issue.line,
       sourceTaskId: taskId,
     });
     memoryId = entry.id;

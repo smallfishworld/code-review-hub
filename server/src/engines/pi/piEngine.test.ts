@@ -32,7 +32,8 @@ let engine: number;
 let provider: number;
 let apiBase: string;
 let requests: string[];
-let mode: 'submit' | 'hang' | 'text' | '401' | 'recover' | '429' | 'quota';
+let mode: 'submit' | 'hang' | 'text' | '401' | 'recover' | '429' | 'quota' | 'no-key';
+let authHeaders: Array<string | undefined>;
 let started: Promise<void>;
 /** Review returned for the n-th model request; falls back to the default review. */
 let reviews: Record<number, object>;
@@ -58,6 +59,7 @@ beforeEach(async () => {
   });
   engine = res.json().id;
   requests = [];
+  authHeaders = [];
   mode = 'submit';
   reviews = {};
   toolSteps = [];
@@ -68,6 +70,7 @@ beforeEach(async () => {
     let body = '';
     for await (const part of req) body += part.toString();
     requests.push(body);
+    authHeaders.push(req.headers.authorization);
     markStarted();
     if (mode === 'hang') return;
     if (mode === 'recover' && requests.length === 1) {
@@ -80,7 +83,7 @@ beforeEach(async () => {
       res.end(JSON.stringify({ error: { code: mode === 'quota' ? 'insufficient_quota' : 'rate_limit_exceeded', message: 'busy' } }));
       return;
     }
-    if (mode === '401' || req.headers.authorization !== 'Bearer ' + key) {
+    if (mode === '401' || (mode !== 'no-key' && req.headers.authorization !== 'Bearer ' + key)) {
       res.writeHead(401, { 'content-type': 'application/json' });
       res.end(JSON.stringify({ error: { message: 'invalid api key ' + key } }));
       return;
@@ -210,11 +213,38 @@ describe('Pi engine through the hub', () => {
     expect(queue.get(task.id).status).toBe('succeeded');
     expect(requests[0]).not.toContain('excluded-project-memory');
     expect(requests[0]).toContain('custom-rule-123');
-    db.prepare('UPDATE provider SET credential_id = NULL WHERE id = ?').run(provider);
+    db.prepare("UPDATE provider SET api_base = 'https://api.openai.com/v1', credential_id = NULL WHERE id = ?").run(provider);
     const next = queue.enqueue(id, node, 'manual');
     await queue.idle();
     expect(queue.get(next.id)).toMatchObject({ status: 'failed', error: expect.stringContaining('密钥') });
     expect(requests).toHaveLength(1);
+  });
+
+  it('allows a keyless local provider for Pi review and engine test without using ambient env keys', async () => {
+    mode = 'no-key';
+    const prevKey = process.env.OPENAI_API_KEY;
+    process.env.OPENAI_API_KEY = 'ambient-must-not-be-used';
+    try {
+      db.prepare('UPDATE provider SET credential_id = NULL WHERE id = ?').run(provider);
+      const testRes = await app.inject({
+        method: 'POST',
+        url: '/api/engines/' + engine + '/test',
+        payload: { providerId: provider },
+      });
+      expect(testRes.json(), testRes.body).toMatchObject({ ok: true });
+
+      const { id, node } = repo('git');
+      const task = queue.enqueue(id, node, 'manual');
+      await queue.idle();
+      expect(queue.get(task.id), queue.get(task.id).error).toMatchObject({ status: 'succeeded' });
+      expect(authHeaders.length).toBeGreaterThanOrEqual(2);
+      for (const header of authHeaders) {
+        expect(header).not.toBe('Bearer ambient-must-not-be-used');
+      }
+    } finally {
+      if (prevKey === undefined) delete process.env.OPENAI_API_KEY;
+      else process.env.OPENAI_API_KEY = prevKey;
+    }
   });
 
   it('respects an incompatible rule-specific pool and does not substitute the global provider or OCR', async () => {
