@@ -489,12 +489,18 @@ export interface PiCliConfig {
   ignorePatterns: string[];
 }
 
-/** Concurrency caps the hub passes to the `ocr` CLI as review flags. */
+/** Settings the hub passes to the `ocr` CLI as review flags and isolated rule.json. */
 export interface OcrConfig {
   /** `--concurrency`: concurrent file-group subtasks (default 8). */
   concurrency: number;
   /** `--llm-max-concurrency`: in-flight model requests per review; 0 = unlimited (default 4). */
   llmMaxConcurrency: number;
+  /** `focused` replaces ocr's noisy built-in rules; `builtin` keeps them. */
+  ruleMode: 'focused' | 'builtin';
+  /** `--effort`: review effort preset; empty string leaves ocr's default. */
+  effort: '' | 'low' | 'medium' | 'high';
+  /** Optional custom review instructions appended to the isolated rule.json. */
+  instructions: string;
 }
 
 export interface McpServer {

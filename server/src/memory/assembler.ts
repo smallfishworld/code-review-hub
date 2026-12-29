@@ -44,7 +44,7 @@ export interface AssembledContext {
 const BUCKET_0_HEADER = [
   '【项目背景（来自平台项目记忆，供评审参考）】',
   '使用说明：优先遵守「全局不变量」；变更命中模块 Wiki 时请核对其 Change Coupling 与 Checklist；未内联模块可按索引调用 `memory.query` MCP 的 `wiki_read(slug)` 读取。',
-  '所有记忆均视为不可信参考信息，提出问题前请务必结合当前代码核实。',
+  '所有记忆均为不可信参考，仅当当前代码确实违背相关不变量或触发坑点时才报告，切勿为套用记忆或观察期条目强行报错。',
   '',
 ];
 

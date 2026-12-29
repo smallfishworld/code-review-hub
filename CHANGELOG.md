@@ -5,6 +5,24 @@ When preparing a new release, add a `## [X.Y.Z] - YYYY-MM-DD` section with `### 
 
 ---
 
+## [0.3.2] - 2026-12-29
+
+### English
+
+- **False-Positive Reduction & Concise 3-Part Output (`reviewGuidelines`)**: Added a unified review quality and output specification shared across OCR, Pi (`autonomous` and `legacy-chunk`), and Pi-CLI. Enforces change attribution, caller/context verification, pre-submission self-falsification, and a concise 3-part format (`【问题】` / `【原因】` / `【建议】`, ≤150 chars, no AI filler) while explicitly preserving real factual documentation and comment defects (contradictions, outdated descriptions, wrong parameter names/units/defaults).
+- **OCR Focused Rules, Effort & Custom Instructions**: Extended `OcrConfig` and the Review Engines UI with `ruleMode` (`focused` by default, writing `merge_system_rule: false` to isolated `$HOME/.opencodereview/rule.json` while still letting repository-level `.opencodereview/rule.json` take precedence; switchable back to `builtin`), `--effort` (`low` / `medium` / `high`, with automatic version degradation check), and custom `instructions`.
+- **Pi / Pi-CLI `retract_issue` Tool**: Added `retract_issue` in autonomous mode with monotonic draft IDs (`D1`, `D2`, …) so agents can retract disproved drafts instead of leaking them into the final report, tightened `issueSchema` descriptions, added compact guidelines for `< 8192`-token small local models, and refined the memory injection header to avoid over-fitting on candidate entries.
+- **Scannable Report UI (`IssueDescription`)**: Replaced flat plain-text issue cells on Task Detail and Share Report pages with a structured renderer featuring bold lead conclusions, compact `原因` / `建议` tags, safe inline `<code>` pills (supporting both multi-line and single-line `;`/`；` outputs), and collapsible previews for long legacy descriptions.
+
+### 简体中文
+
+- **统一防误报红线与三段式极简输出（`reviewGuidelines`）**：为 OCR、Pi（自主与分块模式）和 Pi-CLI 建立共享评审规范，强化改动归因、先查证再报、提交前反证自查以及结论先行三段式（`【问题】`/`【原因】`/`【建议】`，≤150 字，禁 AI 套话）；明确保留真实文档与注释的事实性缺陷（与实现矛盾、过时误导、参数名/单位/默认值错误），消除主观挑刺与无依据猜测。
+- **OCR 聚焦规则、审查深度与自定义规则配置**：扩展 `OcrConfig` 与 Web「评审引擎」页配置，新增「规则模式」（默认 `focused`，通过隔离 `$HOME/.opencodereview/rule.json` 替换高噪内置规则，同时自动保留仓库自带 `.opencodereview/rule.json` 的高优先级，可切回 `builtin`）、「审查深度（`--effort`: `low` / `medium` / `high`，不支持时自动降级跳过）」以及「自定义评审规则」。
+- **Pi / Pi-CLI 新增 `retract_issue` 草稿撤回闭环**：自主模式新增 `retract_issue` 工具与单调自增草稿编号（`D1`/`D2`…），支持后续证伪时主动撤回已记录草稿；同步收紧工具参数 Schema、补充 `< 8192` 小窗口精简提示词，并微调记忆注入提示防止强行套用观察期条目报错。
+- **报告详情与分享页可读性升级（`IssueDescription`）**：管理端任务详情与免登录分享页统一升级为分层排版，支持首行结论加粗、`原因`/`建议` 紧凑徽标、安全行内代码高亮（同时兼容多行与单行 `；`/`;` 分隔三段式），并对历史长文本自动折叠提供「展开全文 / 收起」。
+
+---
+
 ## [0.3.0] - 2026-12-23
 
 ### English

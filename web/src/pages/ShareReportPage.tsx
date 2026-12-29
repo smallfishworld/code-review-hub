@@ -1,4 +1,5 @@
 import { TableWindow } from '../components/TableWindow';
+import { IssueDescription } from '../components/IssueDescription';
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { useFlash } from '../components/Toast';
@@ -604,8 +605,8 @@ function ShareReportView({ token }: { token: string }) {
                               '—'
                             )}
                           </td>
-                          <td className="col-desc prewrap">
-                            {issue.description}
+                          <td className="col-desc">
+                            <IssueDescription text={issue.description} />
                             {issue.suggestion && (
                               <details className="share-suggestion">
                                 <summary>查看修改建议</summary>

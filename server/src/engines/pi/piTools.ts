@@ -670,12 +670,12 @@ export async function createPiToolSession(
 
   const drafts: NormalizedIssue[] = [];
   const draftMap = new Map<string, { id: string; issue: NormalizedIssue }>();
+  let nextDraftSeq = 1;
   const getDrafts = () => mergePiIssues(drafts);
   const formatDraftSummary = (): string => {
-    const merged = getDrafts();
-    if (merged.length === 0) return '';
-    return merged.map((d, i) =>
-      `#${i + 1} [${d.severity ?? 'medium'}] ${d.file ?? ''}${d.startLine ? `:${d.startLine}` : ''} - ${d.description.slice(0, 120)}`
+    if (draftMap.size === 0) return '';
+    return [...draftMap.values()].map(({ id, issue: d }) =>
+      `${id} [${d.severity ?? 'medium'}] ${d.file ?? ''}${d.startLine ? `:${d.startLine}` : ''} - ${d.description.slice(0, 120)}`
     ).join('\n');
   };
 
@@ -727,8 +727,18 @@ export async function createPiToolSession(
       endLine: { type: 'integer', minimum: 1 },
       severity: { type: 'string', enum: [...STANDARD_SEVERITIES] },
       category: { type: 'string', enum: [...STANDARD_CATEGORIES] },
-      description: { type: 'string', minLength: 1, maxLength: 12_000 },
-      suggestion: { type: 'string', maxLength: 12_000 },
+      description: {
+        type: 'string',
+        minLength: 1,
+        maxLength: 12_000,
+        description:
+          'Concise 3-part defect description (<= 150 Chinese chars, no AI filler, no code blocks): 【问题】one-line defect (<=30 chars); 【原因】concrete trigger/fact/contradiction (1 sentence); 【建议】direct fix (1 sentence). For non-Chinese languages, use Problem/Cause/Fix.',
+      },
+      suggestion: {
+        type: 'string',
+        maxLength: 12_000,
+        description: 'Optional concise replacement code snippet only (omit if no code edit is needed).',
+      },
     },
     required: ['file', 'description'],
   };
@@ -1065,12 +1075,54 @@ export async function createPiToolSession(
         if (draftMap.size >= MAX_ISSUES) {
           throw new Error(`Cannot record more than ${MAX_ISSUES} issues`);
         }
-        const issueId = `D${draftMap.size + 1}`;
+        const issueId = `D${nextDraftSeq++}`;
         draftMap.set(key, { id: issueId, issue: valid });
         drafts.push(valid);
         callbacks?.onDraftRecorded?.(draftMap.size, getDrafts());
         return textResult(`Recorded ${issueId} (${valid.file}${valid.startLine ? `:${valid.startLine}` : ''}). Total drafts: ${draftMap.size}.`, {
           issueId, duplicate: false, totalDrafts: draftMap.size,
+        });
+      },
+    });
+    tools.push({
+      name: 'retract_issue',
+      label: 'Retract a recorded draft issue',
+      description: 'Remove a previously recorded draft issue (e.g. "D1") when further investigation shows it is a false positive, already handled by callers/framework, or out of scope.',
+      parameters: {
+        ...SAFE_OBJECT,
+        properties: {
+          issueId: { type: 'string', minLength: 1, maxLength: 32 },
+          reason: { type: 'string', maxLength: 300 },
+        },
+        required: ['issueId'],
+      },
+      executionMode: 'sequential',
+      execute: async (_id, args, signal) => {
+        signal?.throwIfAborted();
+        if (submitted) throw new Error('A review was already submitted');
+        const params = (args ?? {}) as { issueId?: unknown; reason?: unknown };
+        const rawId = typeof params.issueId === 'string' ? params.issueId.trim() : '';
+        const normalizedId = rawId.toUpperCase();
+        let matchedKey: string | undefined;
+        let matchedEntry: { id: string; issue: NormalizedIssue } | undefined;
+        for (const [k, entry] of draftMap.entries()) {
+          if (entry.id.toUpperCase() === normalizedId) {
+            matchedKey = k;
+            matchedEntry = entry;
+            break;
+          }
+        }
+        if (!matchedKey || !matchedEntry) {
+          const activeIds = [...draftMap.values()].map((e) => e.id).join(', ');
+          throw new Error(`Draft issue "${rawId}" not found. Active drafts: ${activeIds || 'none'}`);
+        }
+        draftMap.delete(matchedKey);
+        const idx = drafts.findIndex((d) => issueKey(d) === matchedKey);
+        if (idx >= 0) drafts.splice(idx, 1);
+        callbacks?.onDraftRecorded?.(draftMap.size, getDrafts());
+        const loc = `${matchedEntry.issue.file ?? ''}${matchedEntry.issue.startLine ? `:${matchedEntry.issue.startLine}` : ''}`;
+        return textResult(`Retracted ${matchedEntry.id} (${loc}). Remaining drafts: ${draftMap.size}.`, {
+          issueId: matchedEntry.id, retracted: true, remainingDrafts: draftMap.size,
         });
       },
     });

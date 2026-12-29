@@ -272,6 +272,71 @@ describe('Pi V2 Stage B autonomous single-session review', () => {
     expect(result.stats.mode).toBe('autonomous');
   });
 
+  it('allows autonomous session to retract a disproved draft and submit zero issues', async () => {
+    const mock = await startScriptedServer([
+      {
+        tool: {
+          name: 'record_issue',
+          args: {
+            file: 'src/app.ts',
+            startLine: 2,
+            severity: 'medium',
+            category: 'bug',
+            description: '疑似缺少空值检查',
+          },
+        },
+      },
+      {
+        tool: {
+          name: 'retract_issue',
+          args: {
+            issueId: 'D1',
+            reason: '调用方已校验非空',
+          },
+        },
+      },
+      {
+        tool: {
+          name: 'submit_review',
+          args: { summary: '复核后无实际缺陷', issues: [] },
+        },
+      },
+    ]);
+    const srcDir = join(mock.workspace, 'src');
+    const { mkdirSync } = await import('node:fs');
+    mkdirSync(srcDir, { recursive: true });
+    writeFileSync(join(srcDir, 'app.ts'), 'export function f(x: string) {\n  return x.trim();\n}\n');
+
+    const diff = [
+      'diff --git a/src/app.ts b/src/app.ts',
+      '--- a/src/app.ts',
+      '+++ b/src/app.ts',
+      '@@ -1,3 +1,3 @@',
+      ' export function f(x: string) {',
+      '-  return x;',
+      '+  return x.trim();',
+      ' }',
+    ].join('\n');
+    const { diffIndex, files } = indexPiDiff(diff, { unreviewable: 'skip' });
+
+    const result = await runPiReview({
+      workspacePath: mock.workspace,
+      diff,
+      changedFiles: files,
+      diffIndex,
+      node: 'r201',
+      provider: { name: 'p', apiBase: mock.apiBase, apiKey: 'k', protocol: 'openai', model: 'm' },
+      config: { ...PI_DEFAULTS, mode: 'autonomous', thinkingLevel: 'off', maxTurns: 0, timeoutSec: 30, useMemory: false },
+    }, new AbortController().signal);
+
+    expect(result.report.issues).toEqual([]);
+    expect(result.stats.draftIssues).toBe(0);
+    expect(result.stats.toolCounts?.retract_issue).toBe(1);
+    const systemPrompt = JSON.stringify(mock.bodies[0]);
+    expect(systemPrompt).toContain('retract_issue');
+    expect(systemPrompt).toContain('【问题】');
+  });
+
   it('enforces unread-hunk coverage gate on non-inlined diffs before accepting submit_review', async () => {
     const bigLine = '+' + 'x'.repeat(13_000);
     const diff = [

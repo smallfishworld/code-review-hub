@@ -4,7 +4,8 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { parseChunk } from './piAnchors.js';
 import { piLimitsFor } from './piLimits.js';
-import { createPiTools, mergePiIssues, reportPath, validatePiReport } from './piTools.js';
+import { createPiTools, createPiToolSession, mergePiIssues, reportPath, validatePiReport } from './piTools.js';
+import { indexPiDiff } from './piDiff.js';
 
 let directories: string[] = [];
 
@@ -305,5 +306,54 @@ describe('Pi tool limits and anchors', () => {
     expect(submitted).toEqual([]);
     await submit.execute('2', { summary: 's', issues: [{ file: 'sample.ts', startLine: 1, description: 'ok' }] });
     expect(submitted).toEqual([{ summary: 's', issues: [{ file: 'sample.ts', startLine: 1, description: 'ok' }] }]);
+  });
+
+  it('supports record_issue -> retract_issue with monotonic draft IDs', async () => {
+    const workspace = tempDir('pi-tools-retract-');
+    writeFileSync(join(workspace, 'a.ts'), 'const a = 1;\nconst b = 2;\nconst c = 3;\n');
+    const diff = [
+      'diff --git a/a.ts b/a.ts',
+      '--- a/a.ts',
+      '+++ b/a.ts',
+      '@@ -1,3 +1,3 @@',
+      ' const a = 1;',
+      '-const b = 2;',
+      '+const b = 20;',
+      ' const c = 3;',
+    ].join('\n');
+    const { diffIndex, files } = indexPiDiff(diff, { unreviewable: 'skip' });
+    const draftCounts: number[] = [];
+    const submitted: unknown[] = [];
+
+    const session = await createPiToolSession(
+      { workspacePath: workspace, diff, changedFiles: files, diffIndex },
+      (report) => submitted.push(report),
+      { onDraftRecorded: (count) => draftCounts.push(count) }
+    );
+    const record = toolByName(session.tools, 'record_issue');
+    const retract = toolByName(session.tools, 'retract_issue');
+    const submit = toolByName(session.tools, 'submit_review');
+
+    const r1 = await record.execute('1', { file: 'a.ts', startLine: 2, severity: 'high', description: 'issue 1' });
+    expect(r1.details).toMatchObject({ issueId: 'D1', totalDrafts: 1 });
+    const r2 = await record.execute('2', { file: 'a.ts', startLine: 3, severity: 'low', description: 'issue 2' });
+    expect(r2.details).toMatchObject({ issueId: 'D2', totalDrafts: 2 });
+
+    await expect(retract.execute('3', { issueId: 'D99' })).rejects.toThrow(/Active drafts: D1, D2/);
+
+    const ret = await retract.execute('4', { issueId: ' d1 ', reason: 'caller guards it' });
+    expect(ret.details).toMatchObject({ issueId: 'D1', retracted: true, remainingDrafts: 1 });
+    expect(session.formatDraftSummary()).toContain('D2');
+    expect(session.formatDraftSummary()).not.toContain('D1');
+
+    // IDs are monotonic and never reuse D1.
+    const r3 = await record.execute('5', { file: 'a.ts', startLine: 1, severity: 'medium', description: 'issue 3' });
+    expect(r3.details).toMatchObject({ issueId: 'D3', totalDrafts: 2 });
+    expect(draftCounts).toEqual([1, 2, 1, 2]);
+
+    await submit.execute('6', { summary: 'done', issues: [] });
+    expect(submitted).toHaveLength(1);
+    const report = submitted[0] as { issues: { description: string }[] };
+    expect(report.issues.map((i) => i.description)).toEqual(['issue 2', 'issue 3']);
   });
 });

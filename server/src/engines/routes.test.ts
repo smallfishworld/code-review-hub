@@ -42,18 +42,39 @@ describe('ocr engine settings', () => {
     const url = '/api/engines/1';
     const capped = await app.inject({ method: 'PUT', url, payload: { config: { llmMaxConcurrency: 3 } } });
     expect(capped.statusCode).toBe(200);
-    expect(capped.json().config).toEqual({ concurrency: 8, llmMaxConcurrency: 3 });
+    expect(capped.json().config).toEqual({ ...OCR_DEFAULTS, llmMaxConcurrency: 3 });
 
     // 0 is the explicit "no cap" value.
     const unlimited = await app.inject({
-      method: 'PUT', url, payload: { config: { concurrency: 4, llmMaxConcurrency: 0 } },
+      method: 'PUT',
+      url,
+      payload: { config: { concurrency: 4, llmMaxConcurrency: 0, ruleMode: 'builtin', effort: 'low', instructions: 'Focus on memory' } },
     });
-    expect(unlimited.json().config).toEqual({ concurrency: 4, llmMaxConcurrency: 0 });
+    expect(unlimited.json().config).toEqual({
+      concurrency: 4,
+      llmMaxConcurrency: 0,
+      ruleMode: 'builtin',
+      effort: 'low',
+      instructions: 'Focus on memory',
+    });
 
     const renamed = await app.inject({ method: 'PUT', url, payload: { name: 'ocr-renamed' } });
-    expect(renamed.json().config).toEqual({ concurrency: 4, llmMaxConcurrency: 0 });
+    expect(renamed.json().config).toEqual({
+      concurrency: 4,
+      llmMaxConcurrency: 0,
+      ruleMode: 'builtin',
+      effort: 'low',
+      instructions: 'Focus on memory',
+    });
     expect((await listEngines())[0]).toMatchObject({
-      name: 'ocr-renamed', config: { concurrency: 4, llmMaxConcurrency: 0 },
+      name: 'ocr-renamed',
+      config: {
+        concurrency: 4,
+        llmMaxConcurrency: 0,
+        ruleMode: 'builtin',
+        effort: 'low',
+        instructions: 'Focus on memory',
+      },
     });
   });
 
@@ -61,6 +82,9 @@ describe('ocr engine settings', () => {
     [{ llmMaxConcurrency: 65 }, 'LLM 请求并发上限须为 0 到 64 的整数（0 表示不限制）'],
     [{ llmMaxConcurrency: '3' }, 'LLM 请求并发上限须为 0 到 64 的整数（0 表示不限制）'],
     [{ concurrency: 0 }, '分组并发数须为 1 到 64 的整数'],
+    [{ ruleMode: 'nope' }, '规则模式须为 focused 或 builtin'],
+    [{ effort: 'max' }, '审查深度须为空或 low / medium / high'],
+    [{ instructions: 42 }, '自定义评审规则须为不超过 8000 字符的文本'],
     [{ apiKey: 'secret' }, 'ocr 配置包含未知字段'],
     [null, 'ocr 配置必须是对象'],
   ])('rejects the invalid config %j and keeps the stored one', async (config, message) => {
@@ -76,9 +100,9 @@ describe('ocr engine settings', () => {
     const invalid = await app.inject({ method: 'POST', url, payload: { ...payload, config: { concurrency: 999 } } });
     expect(invalid.statusCode).toBe(400);
     const created = await app.inject({
-      method: 'POST', url, payload: { ...payload, config: { llmMaxConcurrency: 16 } },
+      method: 'POST', url, payload: { ...payload, config: { llmMaxConcurrency: 16, effort: 'low' } },
     });
     expect(created.statusCode).toBe(201);
-    expect(created.json().config).toEqual({ concurrency: 8, llmMaxConcurrency: 16 });
+    expect(created.json().config).toEqual({ ...OCR_DEFAULTS, llmMaxConcurrency: 16, effort: 'low' });
   });
 });

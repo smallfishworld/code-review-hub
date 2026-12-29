@@ -1221,6 +1221,77 @@
     line-height: 1.65;
   }
 
+  .issue-desc {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .issue-headline {
+    font-weight: 600;
+    color: var(--text-h);
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+  }
+
+  .issue-detail-list {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .issue-detail-row {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    font-size: 14px;
+    line-height: 1.55;
+  }
+
+  .issue-field-tag {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    padding: 1px 6px;
+    border-radius: 5px;
+    font-size: 12px;
+    font-weight: 600;
+    line-height: 1.45;
+    color: var(--muted);
+    background: var(--surface-subtle);
+    border: 1px solid var(--border);
+    white-space: nowrap;
+  }
+
+  .issue-field-tag.issue-field-fix {
+    color: var(--accent);
+    background: var(--accent-bg);
+    border-color: var(--accent-border);
+  }
+
+  .issue-detail-body,
+  .issue-fallback-body {
+    min-inline-size: 0;
+    color: var(--text);
+    overflow-wrap: anywhere;
+  }
+
+  .issue-inline-code {
+    padding: 1px 5px;
+    border-radius: 4px;
+    font-family: var(--mono);
+    font-size: 0.9em;
+    color: var(--text-h);
+    background: var(--code-bg);
+    border: 1px solid var(--border);
+    overflow-wrap: anywhere;
+  }
+
+  .issue-expand-btn {
+    align-self: flex-start;
+    padding: 0;
+  }
+
   /* Two-line cell: a strong primary value over a muted secondary one. */
   .cell-title {
     display: block;

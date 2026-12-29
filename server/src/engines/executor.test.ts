@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { pathToFileURL } from 'node:url';
@@ -325,13 +325,14 @@ describe('ocr concurrency flags', () => {
   /** Args of the single ocr invocation a review with these settings performs. */
   const reviewArgs = async (config: string, req: Partial<ReviewRequest> = {}, logs?: LogService) => {
     const run = vi.spyOn(OcrRunner.prototype, 'runOcr').mockResolvedValue({ exitCode: 0 });
+    run.mockClear();
     const engine = new OcrEngine(1, 'ocr', config, db, credentials, { dataDir: dir, logs });
     const task = { id: 92, repoId: 1, node: '1', trigger: 'manual', status: 'running', createdAt: '' } as const;
     await engine.review(
       { task, reportPath: join(dir, 'report.json'), ...req },
       { task, auth: { type: 'svn', url: 'file:///unused' }, onSpawn() {} }
     );
-    return run.mock.calls[0][0];
+    return run.mock.calls.at(-1)![0];
   };
   const flagValue = (args: string[], flag: string) => args[args.indexOf(flag) + 1];
 
@@ -366,6 +367,48 @@ describe('ocr concurrency flags', () => {
     const args = await reviewArgs('{"concurrency":"many"}', {}, logs);
     expect(flagValue(args, '--llm-max-concurrency')).toBe('4');
     expect(logs.recent({ level: 'warn' }).items.some((line) => line.msg.includes('配置无法解析'))).toBe(true);
+  });
+
+  it('passes --effort before --background-file and skips it when degraded or empty', async () => {
+    const withEffort = await reviewArgs('{"effort":"low"}', { requirementText: 'memory' });
+    expect(flagValue(withEffort, '--effort')).toBe('low');
+    expect(withEffort.at(-2)).toBe('--background-file');
+    expect(withEffort.indexOf('--effort')).toBeLessThan(withEffort.indexOf('--background-file'));
+
+    const degradedEffort = await reviewArgs('{"effort":"low"}', { degraded: ['effort'] });
+    expect(degradedEffort.includes('--effort')).toBe(false);
+
+    const defaultEffort = await reviewArgs('{}');
+    expect(defaultEffort.includes('--effort')).toBe(false);
+  });
+
+  it('writes focused rule.json by default and cleans it up in builtin mode without instructions', async () => {
+    const home = ocrHomeDir(dir, 1, 0, 0);
+    const rulePath = join(home, '.opencodereview', 'rule.json');
+
+    await reviewArgs('{"ruleMode":"focused","instructions":"核对错误码表"}');
+    expect(existsSync(rulePath)).toBe(true);
+    const focused = JSON.parse(readFileSync(rulePath, 'utf8')) as {
+      rules: { path: string; rule: string; merge_system_rule: boolean }[];
+    };
+    expect(focused.rules).toHaveLength(1);
+    expect(focused.rules[0].path).toBe('**/*');
+    expect(focused.rules[0].merge_system_rule).toBe(false);
+    expect(focused.rules[0].rule).toContain('文档与注释缺陷边界');
+    expect(focused.rules[0].rule).toContain('【问题】');
+    expect(focused.rules[0].rule).toContain('核对错误码表');
+
+    // Switching back to builtin with custom instructions merges with system rules.
+    await reviewArgs('{"ruleMode":"builtin","instructions":"额外规则"}');
+    const merged = JSON.parse(readFileSync(rulePath, 'utf8')) as {
+      rules: { rule: string; merge_system_rule: boolean }[];
+    };
+    expect(merged.rules[0].merge_system_rule).toBe(true);
+    expect(merged.rules[0].rule).toBe('额外规则');
+
+    // Switching back to builtin with empty instructions deletes stale rule.json.
+    await reviewArgs('{"ruleMode":"builtin","instructions":""}');
+    expect(existsSync(rulePath)).toBe(false);
   });
 });
 

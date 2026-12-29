@@ -40,7 +40,13 @@ const DEFAULT_PI_CLI: PiCliConfig = {
   piBin: '',
   ignorePatterns: [],
 };
-const DEFAULT_OCR: OcrConfig = { concurrency: 8, llmMaxConcurrency: 4 };
+const DEFAULT_OCR: OcrConfig = {
+  concurrency: 8,
+  llmMaxConcurrency: 4,
+  ruleMode: 'focused',
+  effort: '',
+  instructions: '',
+};
 
 export function EnginesPage() {
   const { t } = useI18n();
@@ -538,7 +544,43 @@ export function EnginesPage() {
                       onChange={(e) => setOcrConfig({ ...ocrConfig, llmMaxConcurrency: Number(e.target.value) })}
                     />
                   </label>
+                  <label>
+                    {t('engines.ocr.ruleMode')}
+                    <select
+                      value={ocrConfig.ruleMode}
+                      onChange={(e) =>
+                        setOcrConfig({ ...ocrConfig, ruleMode: e.target.value as OcrConfig['ruleMode'] })
+                      }
+                    >
+                      <option value="focused">{t('engines.ocr.ruleModeFocused')}</option>
+                      <option value="builtin">{t('engines.ocr.ruleModeBuiltin')}</option>
+                    </select>
+                  </label>
+                  <label>
+                    {t('engines.ocr.effort')}
+                    <select
+                      value={ocrConfig.effort}
+                      onChange={(e) =>
+                        setOcrConfig({ ...ocrConfig, effort: e.target.value as OcrConfig['effort'] })
+                      }
+                    >
+                      <option value="">{t('engines.ocr.effortDefault')}</option>
+                      <option value="low">low</option>
+                      <option value="medium">medium</option>
+                      <option value="high">high</option>
+                    </select>
+                  </label>
                 </div>
+                <label>
+                  {t('engines.ocr.instructions')}
+                  <textarea
+                    rows={4}
+                    maxLength={8000}
+                    value={ocrConfig.instructions}
+                    placeholder={t('engines.ocr.instructionsPlaceholder')}
+                    onChange={(e) => setOcrConfig({ ...ocrConfig, instructions: e.target.value })}
+                  />
+                </label>
                 <p className="muted small">{t('engines.ocr.hint')}</p>
               </>
             )}

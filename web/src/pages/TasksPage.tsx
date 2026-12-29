@@ -1,4 +1,5 @@
 import { TableWindow } from '../components/TableWindow';
+import { IssueDescription } from '../components/IssueDescription';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
@@ -691,8 +692,8 @@ function TaskDetail({ taskId }: { taskId: number }) {
                           '—'
                         )}
                       </td>
-                      <td className="col-desc prewrap">
-                        {issue.description}
+                      <td className="col-desc">
+                        <IssueDescription text={issue.description} />
                         {issue.suggestion && (
                           <details>
                             <summary>{t('tasks.detail.viewSuggestion')}</summary>

@@ -19,6 +19,7 @@ import {
 import { prepareReviewWorkspace, sampleIdentifiers, validatedNode, vcsOptions } from './reviewWorkspace.js';
 export { sampleIdentifiers, validatedNode } from './reviewWorkspace.js';
 import { OCR_DEFAULTS, parseOcrConfig, type OcrConfig } from './ocrConfig.js';
+import { buildOcrRuleText } from './reviewGuidelines.js';
 import { workspaceKey } from '../repos/sourceVersion.js';
 import { parseOcrReport } from '../tasks/reportService.js';
 import { probeDependency } from '../deps/detector.js';
@@ -147,6 +148,9 @@ export class OcrEngine implements ReviewEngine {
         // without the flag the review would abort on an unknown option.
         if (!help.output.includes('--llm-max-concurrency')) {
           this.degraded.push('llm-concurrency');
+        }
+        if (!help.output.includes('--effort')) {
+          this.degraded.push('effort');
         }
       }
     } catch {
@@ -363,13 +367,17 @@ export class OcrEngine implements ReviewEngine {
       '--concurrency',
       String(this.config.concurrency),
     ];
-    // Bound the request burst (see ocrConfig). Must stay ahead of the memory
-    // option below: the inline fallback strips exactly the last two args.
+    // Bound the request burst (see ocrConfig). Both `--llm-max-concurrency`
+    // and `--effort` must stay ahead of the memory option below: the inline
+    // fallback strips exactly the last two args.
     // The executor hands probe()'s findings to the request; the instance copy
     // covers callers that run probe() and review() themselves.
     const degraded = req.degraded ?? this.degraded;
     if (this.config.llmMaxConcurrency > 0 && !degraded.includes('llm-concurrency')) {
       args.push('--llm-max-concurrency', String(this.config.llmMaxConcurrency));
+    }
+    if (this.config.effort && !degraded.includes('effort')) {
+      args.push('--effort', this.config.effort);
     }
 
     // Memory context (skipped when unsupported): real ocr 1.13.x exposes
@@ -438,6 +446,32 @@ export class OcrEngine implements ReviewEngine {
     const configDir = join(home, '.opencodereview');
     mkdirSync(configDir, { recursive: true });
     writeFileSync(join(configDir, 'config.json'), JSON.stringify(config, null, 2), 'utf8');
+    // Write rule.json into the isolated HOME instead of passing `--rule`:
+    // repository-level `<repo>/.opencodereview/rule.json` keeps higher priority,
+    // while OCR's noisy built-in rules are cleanly replaced in `focused` mode.
+    const rulePath = join(configDir, 'rule.json');
+    if (this.config.ruleMode === 'focused') {
+      const ruleFile = {
+        rules: [
+          {
+            path: '**/*',
+            rule: buildOcrRuleText(this.config.instructions),
+            merge_system_rule: false,
+          },
+        ],
+      };
+      writeFileSync(rulePath, JSON.stringify(ruleFile, null, 2), 'utf8');
+    } else {
+      const custom = this.config.instructions.trim();
+      if (custom) {
+        const ruleFile = {
+          rules: [{ path: '**/*', rule: custom, merge_system_rule: true }],
+        };
+        writeFileSync(rulePath, JSON.stringify(ruleFile, null, 2), 'utf8');
+      } else {
+        rmSync(rulePath, { force: true });
+      }
+    }
     prepareOcrHomeSvnConfig(home);
   }
 
