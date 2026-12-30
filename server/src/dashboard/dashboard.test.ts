@@ -407,6 +407,28 @@ describe('DashboardService', () => {
     // Formula starting with '=' must be prefixed with a single quote.
     expect(csv).toContain(`"'=SUM(A1:A2) SQL 注入风险"`);
   });
+
+  it('lists reviewed nodes with repo and keyword filtering', () => {
+    const all = service.listNodes();
+    expect(all.items.length).toBe(4);
+    expect(all.items[0].node).toBe('ccc3333dddd4444'); // newest effective commit_date
+
+    const svnOnly = service.listNodes({ repoIds: [svnRepoId] });
+    expect(svnOnly.items.length).toBe(2);
+    expect(svnOnly.items.every((n) => n.repoType === 'svn')).toBe(true);
+
+    const byMsg = service.listNodes({ q: 'refund' });
+    expect(byMsg.items).toHaveLength(1);
+    expect(byMsg.items[0].node).toBe('r105');
+
+    const byAuthor = service.listNodes({ q: 'wangwu' });
+    expect(byAuthor.items).toHaveLength(1);
+    expect(byAuthor.items[0].node).toBe('ccc3333dddd4444');
+
+    const byPrefix = service.listNodes({ q: 'aaa1111' });
+    expect(byPrefix.items).toHaveLength(1);
+    expect(byPrefix.items[0].issueCount).toBe(2);
+  });
 });
 
 describe('Dashboard HTTP routes & RBAC', () => {
@@ -431,6 +453,7 @@ describe('Dashboard HTTP routes & RBAC', () => {
   it('requires authentication on all dashboard endpoints', async () => {
     for (const url of [
       '/api/dashboard/live-status',
+      '/api/dashboard/nodes',
       '/api/dashboard/overview',
       '/api/dashboard/issues',
       '/api/dashboard/export.csv',
@@ -449,6 +472,10 @@ describe('Dashboard HTTP routes & RBAC', () => {
     db.prepare('UPDATE user SET must_change_password = 0 WHERE username = ?').run('admin');
 
     const headers = { authorization: `Bearer ${token}` };
+    const nodesRes = await app.inject({ method: 'GET', url: '/api/dashboard/nodes?repoIds=' + svnRepoId, headers });
+    expect(nodesRes.statusCode).toBe(200);
+    expect((nodesRes.json() as { items: unknown[] }).items).toHaveLength(2);
+
     const ovRes = await app.inject({ method: 'GET', url: '/api/dashboard/overview?repoIds=' + svnRepoId, headers });
     expect(ovRes.statusCode).toBe(200);
     expect((ovRes.json() as { kpi: { totalIssues: number } }).kpi.totalIssues).toBe(3);

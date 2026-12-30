@@ -182,6 +182,17 @@ export interface DashboardIssueList {
   nodeFilterInfo: NodeFilterInfo | null;
 }
 
+export interface DashboardNodeOption {
+  node: string;
+  repoId: number;
+  repoName: string;
+  repoType: string;
+  author: string | null;
+  commitDate: string;
+  commitMessage: string | null;
+  issueCount: number;
+}
+
 const EFFECTIVE_TIME_SQL = "COALESCE(NULLIF(t.commit_date, ''), t.created_at)";
 const ENGINE_NAME_SQL = "COALESCE(e.name, rp.engine, 'ocr')";
 const REPO_NAME_SQL = "COALESCE(r.name, 'repo#' || t.repo_id)";
@@ -888,6 +899,74 @@ export class DashboardService {
       items,
       myMatchInfo: built.myMatchInfo,
       nodeFilterInfo: built.nodeFilterInfo,
+    };
+  }
+
+  listNodes(opts: { repoIds?: number[]; q?: string; limit?: number } = {}): {
+    items: DashboardNodeOption[];
+  } {
+    const conds: string[] = ["(t.status = 'succeeded' OR rp.id IS NOT NULL)"];
+    const params: unknown[] = [];
+
+    if (opts.repoIds && opts.repoIds.length > 0) {
+      const ph = opts.repoIds.map(() => '?').join(', ');
+      conds.push(`t.repo_id IN (${ph})`);
+      params.push(...opts.repoIds);
+    }
+
+    const q = opts.q?.trim().toLowerCase() ?? '';
+    if (q) {
+      const like = `%${q}%`;
+      conds.push(
+        `(LOWER(t.node) LIKE ? OR LOWER(COALESCE(t.author, '')) LIKE ? OR LOWER(COALESCE(t.commit_message, '')) LIKE ? OR LOWER(${REPO_NAME_SQL}) LIKE ?)`
+      );
+      params.push(like, like, like, like);
+    }
+
+    const limit = Math.min(Math.max(Number.isFinite(opts.limit) ? Math.floor(opts.limit!) : 50, 1), 200);
+    const rows = this.db
+      .prepare(
+        `SELECT
+           t.node,
+           t.repo_id,
+           ${REPO_NAME_SQL} AS repo_name,
+           ${REPO_TYPE_SQL} AS repo_type,
+           MAX(t.id) AS latest_task_id,
+           MAX(t.author) AS author,
+           MAX(${EFFECTIVE_TIME_SQL}) AS effective_commit_date,
+           MAX(julianday(${EFFECTIVE_TIME_SQL})) AS effective_commit_jd,
+           MAX(t.commit_message) AS commit_message,
+           MAX(COALESCE(rp.issue_count, 0)) AS issue_count
+         FROM task t
+         LEFT JOIN repo r ON r.id = t.repo_id
+         LEFT JOIN report rp ON rp.task_id = t.id
+         WHERE ${conds.join(' AND ')}
+         GROUP BY t.repo_id, t.node
+         ORDER BY effective_commit_jd DESC, latest_task_id DESC
+         LIMIT ?`
+      )
+      .all(...params, limit) as {
+      node: string;
+      repo_id: number;
+      repo_name: string;
+      repo_type: string;
+      author: string | null;
+      effective_commit_date: string;
+      commit_message: string | null;
+      issue_count: number;
+    }[];
+
+    return {
+      items: rows.map((row) => ({
+        node: row.node,
+        repoId: row.repo_id,
+        repoName: row.repo_name,
+        repoType: row.repo_type,
+        author: row.author ?? null,
+        commitDate: row.effective_commit_date,
+        commitMessage: row.commit_message ?? null,
+        issueCount: Number(row.issue_count ?? 0),
+      })),
     };
   }
 

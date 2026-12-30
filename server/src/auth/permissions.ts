@@ -131,6 +131,7 @@ const ROUTE_RULES: RouteRule[] = [
 
   // --- Dashboard (read-only analytics & CSV export) ---
   { method: 'GET', pattern: /^\/api\/dashboard\/live-status$/, access: 'authenticated' },
+  { method: 'GET', pattern: /^\/api\/dashboard\/nodes$/, access: 'authenticated' },
   { method: 'GET', pattern: /^\/api\/dashboard\/overview$/, access: 'authenticated' },
   { method: 'GET', pattern: /^\/api\/dashboard\/issues$/, access: 'authenticated' },
   { method: 'GET', pattern: /^\/api\/dashboard\/export\.csv$/, access: 'authenticated' },

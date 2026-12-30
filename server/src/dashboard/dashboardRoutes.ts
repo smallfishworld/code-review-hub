@@ -83,6 +83,19 @@ export function buildDashboardRoutes(db: Database.Database): {
   const register = (app: FastifyInstance) => {
     app.get('/api/dashboard/live-status', async () => service.getLiveStatus());
 
+    app.get('/api/dashboard/nodes', async (req) => {
+      const query = (req.query ?? {}) as Record<string, unknown>;
+      const repoIds = parseRepoIds(query.repoIds ?? query.repoId);
+      const q = typeof query.q === 'string' && query.q.trim() ? query.q.trim() : undefined;
+      const limit =
+        typeof query.limit === 'string' && /^\d+$/.test(query.limit) ? Number(query.limit) : undefined;
+      return service.listNodes({
+        ...(repoIds.length ? { repoIds } : {}),
+        ...(q ? { q } : {}),
+        ...(limit ? { limit } : {}),
+      });
+    });
+
     app.get('/api/dashboard/overview', async (req) => {
       const filter = parseFilter((req.query ?? {}) as Record<string, unknown>, req.authUser);
       return service.getOverview(filter);

@@ -3243,12 +3243,197 @@
     font-size: 13px;
   }
 
-  .dash-node-inputs input {
-    inline-size: 168px;
+  .dash-node-inputs {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .dash-node-select {
+    position: relative;
+    inline-size: 204px;
+  }
+
+  .dash-node-input-wrap {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    border: 1px solid var(--field-border);
+    border-radius: var(--radius-sm);
+    background: var(--field-bg);
+    padding-inline-end: 4px;
+    transition: var(--control-transition);
+  }
+
+  .dash-node-input-wrap:hover,
+  .dash-node-input-wrap.open {
+    border-color: var(--accent-border);
+  }
+
+  .dash-node-input-wrap.has-value {
+    border-color: var(--accent-border);
+  }
+
+  .dash-node-input-wrap input {
+    flex: 1 1 auto;
+    min-inline-size: 0;
     min-block-size: 32px;
-    padding: 4px 10px;
+    padding: 4px 8px;
+    border: none;
+    background: transparent;
+    box-shadow: none;
     font-family: var(--mono);
     font-size: 12.5px;
+    color: var(--text-h);
+  }
+
+  .dash-node-input-wrap input:focus {
+    outline: none;
+    box-shadow: none;
+  }
+
+  .dash-node-clear,
+  .dash-node-toggle {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-block-size: 24px;
+    inline-size: 22px;
+    padding: 0;
+    border: none;
+    border-radius: 4px;
+    background: transparent;
+    color: var(--muted);
+    cursor: pointer;
+    font-size: 14px;
+    line-height: 1;
+  }
+
+  .dash-node-clear:hover,
+  .dash-node-toggle:hover {
+    color: var(--text-h);
+    background: var(--control-hover);
+  }
+
+  .dash-node-popover {
+    position: absolute;
+    inset-block-start: calc(100% + 6px);
+    inset-inline-start: 0;
+    z-index: 45;
+    inline-size: min(390px, 88vw);
+    padding: 8px;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-md);
+    background: var(--surface-solid);
+    box-shadow: var(--shadow-md);
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .dash-node-pop-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 2px 6px;
+  }
+
+  .dash-node-list {
+    max-block-size: 280px;
+    overflow: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .dash-node-opt {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    justify-content: flex-start;
+    gap: 3px;
+    width: 100%;
+    padding: 7px 9px;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--text);
+    text-align: start;
+    cursor: pointer;
+    transition: var(--control-transition);
+  }
+
+  .dash-node-opt:hover,
+  .dash-node-opt.selected {
+    background: var(--control-hover);
+    border-color: var(--accent-border);
+    color: var(--text-h);
+  }
+
+  .dash-node-opt-top {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-inline-size: 0;
+    flex-wrap: nowrap;
+  }
+
+  .dash-node-code {
+    flex: none;
+    padding: 1px 6px;
+    border-radius: 4px;
+    background: var(--accent-bg);
+    color: var(--accent);
+    font-size: 12px;
+    font-weight: 600;
+  }
+
+  .dash-node-repo {
+    flex: none;
+    font-size: 11px;
+    padding: 0 5px;
+    border-radius: 4px;
+    background: var(--surface-subtle);
+    color: var(--muted);
+    max-inline-size: 116px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .dash-node-meta {
+    flex: 1 1 auto;
+    min-inline-size: 0;
+    font-size: 11.5px;
+    color: var(--muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .dash-node-count {
+    flex: none;
+    font-size: 11px;
+    padding: 0 5px;
+    border-radius: 999px;
+    background: var(--surface-subtle);
+    color: var(--muted);
+    white-space: nowrap;
+  }
+
+  .dash-node-count.has-issues {
+    background: var(--danger-bg);
+    color: var(--danger);
+  }
+
+  .dash-node-msg {
+    font-size: 12px;
+    color: var(--muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .dash-node-warn {
@@ -3769,13 +3954,127 @@
     color: var(--text-h);
   }
 
-  .dash-file-path {
-    overflow-wrap: break-word;
-    word-break: normal;
+  .dash-issue-table td {
+    vertical-align: top;
+    padding: 10px 10px;
+  }
+
+  .dash-issue-table .col-id {
+    inline-size: 84px;
+    white-space: nowrap;
+  }
+
+  .dash-issue-table .col-source {
+    inline-size: 146px;
+    max-inline-size: 156px;
+  }
+
+  .dash-source-top {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    min-inline-size: 0;
+    flex-wrap: wrap;
+  }
+
+  .dash-source-sub {
+    line-height: 1.4;
+  }
+
+  .dash-node-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 0 5px;
+    border-radius: 4px;
+    background: var(--surface-subtle);
+    border: 1px solid var(--border);
+    color: var(--muted);
+    font-size: 11px;
+    line-height: 1.5;
   }
 
   .dash-issue-table .col-file {
-    min-inline-size: 170px;
+    inline-size: 184px;
+    max-inline-size: 192px;
+    min-inline-size: 144px;
+  }
+
+  .dash-file-dir {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 11.5px;
+    line-height: 1.35;
+  }
+
+  .dash-file-base {
+    display: block;
+    font-weight: 600;
+    color: var(--text-h);
+    font-size: 12.5px;
+    line-height: 1.4;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .dash-file-meta {
+    font-size: 11.5px;
+    line-height: 1.35;
+  }
+
+  .dash-issue-table .col-sev {
+    inline-size: 80px;
+    white-space: nowrap;
+  }
+
+  .dash-issue-table .col-desc {
+    min-inline-size: 420px;
+    width: auto;
+    line-height: 1.55;
+  }
+
+  .dash-issue-table .issue-desc {
+    gap: 4px;
+  }
+
+  .dash-issue-table .issue-headline {
+    font-size: 13.5px;
+    line-height: 1.45;
+  }
+
+  .dash-issue-table .issue-detail-row {
+    font-size: 13px;
+    line-height: 1.5;
+  }
+
+  .dash-issue-table .dash-feedback-note {
+    margin-top: 4px;
+  }
+
+  .dash-issue-table .col-ops {
+    inline-size: 112px;
+    white-space: nowrap;
+  }
+
+  .dash-ops-stack {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 6px;
+  }
+
+  .dash-ops-links {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 8px;
+  }
+
+  .dash-ops-links button.link {
+    min-block-size: 0;
+    padding: 0;
   }
 
   .dash-tag-stack {

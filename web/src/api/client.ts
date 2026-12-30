@@ -797,6 +797,17 @@ export interface DashboardIssueList {
   nodeFilterInfo: DashboardNodeFilterInfo | null;
 }
 
+export interface DashboardNodeOption {
+  node: string;
+  repoId: number;
+  repoName: string;
+  repoType: string;
+  author: string | null;
+  commitDate: string;
+  commitMessage: string | null;
+  issueCount: number;
+}
+
 export async function downloadAuthorizedCsv(path: string, fallbackName: string): Promise<string> {
   const headers: Record<string, string> = {};
   if (authToken) headers.authorization = `Bearer ${authToken}`;

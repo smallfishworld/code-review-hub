@@ -5,6 +5,20 @@ When preparing a new release, add a `## [X.Y.Z] - YYYY-MM-DD` section with `### 
 
 ---
 
+## [0.4.1] - 2026-12-30
+
+### English
+
+- **Searchable Commit-Node Dropdown Scoped to Repository Analysis (`NodeSelect`)**: Added `GET /api/dashboard/nodes` and an editable searchable combobox showing reviewed nodes with node code, repository badge, author, date, defect count pill, and commit message summary (keyword-searchable across node, author, message, and repo name). Scoped the node-range filter exclusively to **Repository Analysis (`仓库分析`)** so **Overview (`总览大屏`)** and **My Defects (`我的缺陷`)** stay cleaner. Also resolved a SQLite alias collision on `commit_date` so tasks falling back to `created_at` sort properly by effective commit time.
+- **Rebalanced 6-Column Defect Table & Denser Row Layout**: Consolidated the dashboard defect table from 8 cramped columns into 6 balanced columns (`ID`, `Source / Commit`, `File / Line`, `Severity / Type`, `Description`, `Status / Actions`). `Description` now takes the primary width (~44%+ on 1440px), long file paths split into an ellipsized directory line plus single-line bold filename with full-path hover tooltips, and vertical padding/line-height are tightened for faster scanning.
+
+### 简体中文
+
+- **上库节点范围仅在「仓库分析」展示，并升级为可搜索下拉（`NodeSelect`）**：新增 `GET /api/dashboard/nodes` 接口与可编辑搜索下拉组件，展示节点号、仓库徽标、提交人/日期、缺陷数及日志摘要，支持按节点/提交人/日志/仓库名关键字检索；节点范围筛选仅在 **`仓库分析`** 视角展示与生效，让 **`总览大屏`** 与 **`我的缺陷`** 更清爽；同时修复了 SQLite `commit_date` 别名冲突导致无提交时间任务排序靠后的问题。
+- **缺陷明细表精简为 6 列并加宽「问题描述」、收紧行高**：将原 8 列合并优化为 `缺陷 ID`、`来源 / 提交`、`文件 / 行号`、`等级 / 类型`、`问题描述`、`状态 / 操作` 6 列，1440px 视口下「问题描述」占比提升至约 44%+；文件路径拆分为灰色单行省略目录 + 加粗单行省略文件名（hover 查看完整路径），不再出现扩展名孤字折行，并收紧行高与垂直间距提升浏览效率。
+
+---
+
 ## [0.4.0] - 2026-12-30
 
 ### English

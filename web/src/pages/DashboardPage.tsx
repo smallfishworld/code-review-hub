@@ -21,6 +21,7 @@ import { TableWindow } from '../components/TableWindow';
 import { useFlash } from '../components/Toast';
 import { AuthorStackedBarChart, DonutChart, TrendChart, exportAuthorChartPng } from '../components/dashboard/Charts';
 import { MultiSelect } from '../components/dashboard/MultiSelect';
+import { NodeSelect } from '../components/dashboard/NodeSelect';
 import { useI18n } from '../i18n';
 import { useTheme } from '../theme';
 import { copyText } from '../utils/clipboard';
@@ -91,6 +92,14 @@ function formatLineRange(line: number | null, endLine: number | null): string {
   if (line === null) return '—';
   if (endLine !== null && endLine !== line) return `${line}-${endLine}`;
   return String(line);
+}
+
+function splitFilePath(raw: string | null): { dir: string; base: string } {
+  if (!raw) return { dir: '', base: '—' };
+  const normalized = raw.replace(/\\/g, '/');
+  const idx = normalized.lastIndexOf('/');
+  if (idx === -1) return { dir: '', base: normalized };
+  return { dir: normalized.slice(0, idx + 1), base: normalized.slice(idx + 1) };
 }
 
 function toggleInList<T extends string>(list: T[], value: T): T[] {
@@ -170,10 +179,8 @@ export function DashboardPage() {
     (isValidView(urlView) ? urlView : userDefaultView) === 'mine' ? ['pending'] : []
   );
   const [mineVerdictTab, setMineVerdictTab] = useState<'pending' | 'all' | 'fixed' | 'false_positive' | 'wont_fix'>('pending');
-  const [fromNodeInput, setFromNodeInput] = useState('');
-  const [toNodeInput, setToNodeInput] = useState('');
-  const [appliedFromNode, setAppliedFromNode] = useState('');
-  const [appliedToNode, setAppliedToNode] = useState('');
+  const [fromNode, setFromNode] = useState('');
+  const [toNode, setToNode] = useState('');
   const [searchInput, setSearchInput] = useState('');
   const [appliedSearch, setAppliedSearch] = useState('');
   const [sortBy, setSortBy] = useState<'recent' | 'severity' | 'id'>('recent');
@@ -214,16 +221,7 @@ export function DashboardPage() {
   const [aliasText, setAliasText] = useState('');
   const [aliasBusy, setAliasBusy] = useState(false);
 
-  // Debounce node range and search text
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      setAppliedFromNode(fromNodeInput.trim());
-      setAppliedToNode(toNodeInput.trim());
-      setPage(0);
-    }, 320);
-    return () => clearTimeout(timer);
-  }, [fromNodeInput, toNodeInput]);
-
+  // Debounce search text
   useEffect(() => {
     const timer = setTimeout(() => {
       setAppliedSearch(searchInput.trim());
@@ -251,8 +249,8 @@ export function DashboardPage() {
       if (severities.length > 0) p.set('severities', severities.join(','));
       if (categories.length > 0) p.set('categories', categories.join(','));
       if (includeVerdicts && verdicts.length > 0) p.set('verdicts', verdicts.join(','));
-      if (appliedFromNode) p.set('fromNode', appliedFromNode);
-      if (appliedToNode) p.set('toNode', appliedToNode);
+      if (view === 'repo' && fromNode) p.set('fromNode', fromNode);
+      if (view === 'repo' && toNode) p.set('toNode', toNode);
       if (appliedSearch) p.set('q', appliedSearch);
       return p;
     },
@@ -267,8 +265,8 @@ export function DashboardPage() {
       severities,
       categories,
       verdicts,
-      appliedFromNode,
-      appliedToNode,
+      fromNode,
+      toNode,
       appliedSearch,
     ]
   );
@@ -374,10 +372,8 @@ export function DashboardPage() {
     setCategories([]);
     setVerdicts(view === 'mine' ? ['pending'] : []);
     setMineVerdictTab('pending');
-    setFromNodeInput('');
-    setToNodeInput('');
-    setAppliedFromNode('');
-    setAppliedToNode('');
+    setFromNode('');
+    setToNode('');
     setSearchInput('');
     setAppliedSearch('');
     setPage(0);
@@ -391,7 +387,7 @@ export function DashboardPage() {
     (severities.length > 0 ? 1 : 0) +
     (categories.length > 0 ? 1 : 0) +
     (view !== 'mine' && verdicts.length > 0 ? 1 : 0) +
-    (appliedFromNode || appliedToNode ? 1 : 0) +
+    (view === 'repo' && (fromNode || toNode) ? 1 : 0) +
     (appliedSearch ? 1 : 0);
 
   const scopeSummaryText = useMemo(() => {
@@ -411,11 +407,11 @@ export function DashboardPage() {
     } else {
       parts.push('仓库：全部');
     }
-    if (appliedFromNode || appliedToNode) {
-      parts.push(`节点：${appliedFromNode || '*'} ~ ${appliedToNode || '*'}`);
+    if (view === 'repo' && (fromNode || toNode)) {
+      parts.push(`节点：${fromNode || '*'} ~ ${toNode || '*'}`);
     }
     return parts.join(' ｜ ');
-  }, [timePreset, customFrom, customTo, repoIds, overview, appliedFromNode, appliedToNode]);
+  }, [timePreset, customFrom, customTo, repoIds, overview, view, fromNode, toNode]);
 
   const handleExportCsv = async () => {
     setExportingCsv(true);
@@ -639,141 +635,143 @@ export function DashboardPage() {
             <table className="table dash-issue-table">
               <thead>
                 <tr>
-                  <th className="col-meta">缺陷 ID</th>
-                  <th className="col-meta">仓库 / 节点</th>
-                  <th className="col-meta">提交人 / 时间</th>
+                  <th className="col-id">缺陷 ID</th>
+                  <th className="col-source">来源 / 提交</th>
                   <th className="col-file">文件 / 行号</th>
-                  <th className="col-meta">等级 / 类型</th>
-                  <th>问题描述</th>
-                  <th className="col-meta">状态</th>
-                  <th className="actions-cell">操作</th>
+                  <th className="col-sev">等级 / 类型</th>
+                  <th className="col-desc">问题描述</th>
+                  <th className="col-ops">状态 / 操作</th>
                 </tr>
               </thead>
               <tbody>
-                {items.map((item) => (
-                  <tr key={item.id} className={item.verdict !== 'pending' ? 'issue-handled' : undefined}>
-                    <td className="col-meta">
-                      <button
-                        type="button"
-                        className="defect-id-chip"
-                        title="点击复制缺陷编号"
-                        onClick={() => void copyDefectId(item.defectId)}
-                      >
-                        {item.defectId}
-                      </button>
-                    </td>
-                    <td className="col-meta">
-                      <div className="dash-cell-stack">
-                        <span className="dash-repo-name">{item.repoName}</span>
-                        <span className="mono small muted" title={item.node}>
-                          {item.node.length > 10 ? item.node.slice(0, 8) : item.node}
-                        </span>
-                      </div>
-                    </td>
-                    <td className="col-meta">
-                      <div className="dash-cell-stack">
-                        <span>{item.author ?? '未知'}</span>
-                        <span className="small muted">{formatTime(item.commitDate)}</span>
-                      </div>
-                    </td>
-                    <td className="col-file mono small">
-                      <div className="dash-cell-stack">
-                        <span className="dash-file-path">{item.file ?? '—'}</span>
-                        <span className="muted">行 {formatLineRange(item.line, item.endLine)} · {item.engineName}</span>
-                      </div>
-                    </td>
-                    <td className="col-meta">
-                      <div className="dash-tag-stack">
-                        {item.severity ? (
-                          <span className={`tag severity-${item.severity.toLowerCase()}`}>
-                            {SEVERITY_LABELS[item.severity.toLowerCase()] ?? item.severity}
+                {items.map((item) => {
+                  const { dir, base } = splitFilePath(item.file);
+                  const shortNode = item.node.length > 10 ? item.node.slice(0, 8) : item.node;
+                  return (
+                    <tr key={item.id} className={item.verdict !== 'pending' ? 'issue-handled' : undefined}>
+                      <td className="col-id">
+                        <button
+                          type="button"
+                          className="defect-id-chip"
+                          title="点击复制缺陷编号"
+                          onClick={() => void copyDefectId(item.defectId)}
+                        >
+                          {item.defectId}
+                        </button>
+                      </td>
+                      <td className="col-source">
+                        <div className="dash-cell-stack">
+                          <div className="dash-source-top">
+                            <span className="dash-repo-name" title={item.repoName}>{item.repoName}</span>
+                            <span className="mono dash-node-badge" title={item.node}>{shortNode}</span>
+                          </div>
+                          <span className="small muted dash-source-sub">
+                            {item.author ?? '未知'} · {formatTime(item.commitDate)}
                           </span>
-                        ) : (
-                          <span className="tag">—</span>
-                        )}
-                        {item.category && (
-                          <span className="tag category">
-                            {CATEGORY_LABELS[item.category.toLowerCase()] ?? item.category}
-                          </span>
-                        )}
-                      </div>
-                    </td>
-                    <td className="col-desc">
-                      <IssueDescription text={item.description} />
-                      {item.suggestion && (
-                        <details>
-                          <summary>查看修改建议</summary>
-                          <pre className="raw">{item.suggestion}</pre>
-                        </details>
-                      )}
-                      {item.feedbackNote && (
-                        <div className="small muted">
-                          备注：{item.feedbackNote}
                         </div>
-                      )}
-                    </td>
-                    <td className="col-meta">
-                      <span className={`tag dash-verdict-${item.verdict}`}>
-                        {VERDICT_LABELS[item.verdict]}
-                      </span>
-                    </td>
-                    <td className="actions-cell">
-                      <div className="row-actions">
-                        <Link to={`/tasks/${item.taskId}`} className="link-inline small">
-                          查看报告
-                        </Link>
-                        {canFeedback && item.verdict === 'pending' && (
-                          <>
-                            <button
-                              type="button"
-                              className="link small"
-                              disabled={busyIssueId === item.id}
-                              onClick={() => void submitFeedback(item, 'fixed')}
-                            >
-                              已修复
-                            </button>
-                            <button
-                              type="button"
-                              className="link small"
-                              disabled={busyIssueId === item.id}
-                              onClick={() => {
-                                setReasonNote('');
-                                setSaveAsPitfall(false);
-                                setFeedbackErr('');
-                                setReasonTarget({ item, verdict: 'false_positive' });
-                              }}
-                            >
-                              误报
-                            </button>
-                            <button
-                              type="button"
-                              className="link small"
-                              disabled={busyIssueId === item.id}
-                              onClick={() => {
-                                setReasonNote('');
-                                setSaveAsPitfall(false);
-                                setFeedbackErr('');
-                                setReasonTarget({ item, verdict: 'wont_fix' });
-                              }}
-                            >
-                              不修复
-                            </button>
-                          </>
+                      </td>
+                      <td className="col-file mono small">
+                        <div className="dash-cell-stack" title={item.file ?? undefined}>
+                          {dir && <span className="dash-file-dir muted">{dir}</span>}
+                          <span className="dash-file-base">{base}</span>
+                          <span className="dash-file-meta muted">
+                            L{formatLineRange(item.line, item.endLine)} · {item.engineName}
+                          </span>
+                        </div>
+                      </td>
+                      <td className="col-sev">
+                        <div className="dash-tag-stack">
+                          {item.severity ? (
+                            <span className={`tag severity-${item.severity.toLowerCase()}`}>
+                              {SEVERITY_LABELS[item.severity.toLowerCase()] ?? item.severity}
+                            </span>
+                          ) : (
+                            <span className="tag">—</span>
+                          )}
+                          {item.category && (
+                            <span className="tag category">
+                              {CATEGORY_LABELS[item.category.toLowerCase()] ?? item.category}
+                            </span>
+                          )}
+                        </div>
+                      </td>
+                      <td className="col-desc">
+                        <IssueDescription text={item.description} />
+                        {item.suggestion && (
+                          <details>
+                            <summary>查看修改建议</summary>
+                            <pre className="raw">{item.suggestion}</pre>
+                          </details>
                         )}
-                        {canFeedback && item.verdict !== 'pending' && (
-                          <button
-                            type="button"
-                            className="link small"
-                            disabled={busyIssueId === item.id}
-                            onClick={() => void revokeFeedback(item)}
-                          >
-                            撤销标记
-                          </button>
+                        {item.feedbackNote && (
+                          <div className="small muted dash-feedback-note">
+                            备注：{item.feedbackNote}
+                          </div>
                         )}
-                      </div>
-                    </td>
-                  </tr>
-                ))}
+                      </td>
+                      <td className="col-ops">
+                        <div className="dash-ops-stack">
+                          <span className={`tag dash-verdict-${item.verdict}`}>
+                            {VERDICT_LABELS[item.verdict]}
+                          </span>
+                          <div className="dash-ops-links">
+                            <Link to={`/tasks/${item.taskId}`} className="link-inline small">
+                              查看报告
+                            </Link>
+                            {canFeedback && item.verdict === 'pending' && (
+                              <>
+                                <button
+                                  type="button"
+                                  className="link small"
+                                  disabled={busyIssueId === item.id}
+                                  onClick={() => void submitFeedback(item, 'fixed')}
+                                >
+                                  已修复
+                                </button>
+                                <button
+                                  type="button"
+                                  className="link small"
+                                  disabled={busyIssueId === item.id}
+                                  onClick={() => {
+                                    setReasonNote('');
+                                    setSaveAsPitfall(false);
+                                    setFeedbackErr('');
+                                    setReasonTarget({ item, verdict: 'false_positive' });
+                                  }}
+                                >
+                                  误报
+                                </button>
+                                <button
+                                  type="button"
+                                  className="link small"
+                                  disabled={busyIssueId === item.id}
+                                  onClick={() => {
+                                    setReasonNote('');
+                                    setSaveAsPitfall(false);
+                                    setFeedbackErr('');
+                                    setReasonTarget({ item, verdict: 'wont_fix' });
+                                  }}
+                                >
+                                  不修复
+                                </button>
+                              </>
+                            )}
+                            {canFeedback && item.verdict !== 'pending' && (
+                              <button
+                                type="button"
+                                className="link small"
+                                disabled={busyIssueId === item.id}
+                                onClick={() => void revokeFeedback(item)}
+                              >
+                                撤销标记
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </TableWindow>
@@ -960,26 +958,34 @@ export function DashboardPage() {
             )}
           </div>
 
-          <div className="dash-node-group">
-            <span className="dash-ms-label">上库节点范围</span>
-            <div className="dash-node-inputs">
-              <input
-                type="text"
-                placeholder="起始 (r100 / SHA)"
-                aria-label="起始上库节点"
-                value={fromNodeInput}
-                onChange={(e) => setFromNodeInput(e.target.value)}
-              />
-              <span className="muted">~</span>
-              <input
-                type="text"
-                placeholder="结束 (r200 / SHA)"
-                aria-label="结束上库节点"
-                value={toNodeInput}
-                onChange={(e) => setToNodeInput(e.target.value)}
-              />
+          {view === 'repo' && (
+            <div className="dash-node-group">
+              <span className="dash-ms-label">上库节点范围</span>
+              <div className="dash-node-inputs">
+                <NodeSelect
+                  repoIds={repoIds}
+                  value={fromNode}
+                  onChange={(v) => {
+                    setFromNode(v);
+                    setPage(0);
+                  }}
+                  placeholder="起始节点（搜索或输入）"
+                  ariaLabel="起始上库节点"
+                />
+                <span className="muted">~</span>
+                <NodeSelect
+                  repoIds={repoIds}
+                  value={toNode}
+                  onChange={(v) => {
+                    setToNode(v);
+                    setPage(0);
+                  }}
+                  placeholder="结束节点（搜索或输入）"
+                  ariaLabel="结束上库节点"
+                />
+              </div>
             </div>
-          </div>
+          )}
         </div>
 
         <div className="dash-filter-row">
@@ -1057,13 +1063,15 @@ export function DashboardPage() {
           )}
         </div>
 
-        {(overview?.nodeFilterInfo?.warning || issueList?.nodeFilterInfo?.warning) && (
+        {view === 'repo' && (overview?.nodeFilterInfo?.warning || issueList?.nodeFilterInfo?.warning) && (
           <div className="alert warn dash-node-warn" role="status">
             {overview?.nodeFilterInfo?.warning ?? issueList?.nodeFilterInfo?.warning}
           </div>
         )}
         <div className="small muted">
-          时间口径：按代码提交时间统计（无提交时间的历史任务回退至任务创建时间）。节点过滤支持 SVN 版本号（如 r100）及 Git SHA 前缀（建议先选单仓）。
+          {view === 'repo'
+            ? '时间口径：按代码提交时间统计（无提交时间的历史任务回退至任务创建时间）。上库节点支持关键字搜索已评审节点（SVN 版本号 / Git SHA / 提交人 / 日志），建议先选单仓。'
+            : '时间口径：按代码提交时间统计（无提交时间的历史任务回退至任务创建时间）。'}
         </div>
       </section>
 
