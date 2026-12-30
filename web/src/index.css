@@ -67,7 +67,7 @@
   --shadow-md: 0 4px 12px rgb(0 0 0 / 30%), 0 18px 44px -12px rgb(0 0 0 / 62%);
   --shadow-lg: 0 10px 24px rgb(0 0 0 / 30%), 0 32px 76px -18px rgb(0 0 0 / 74%);
 
-  --sidebar-w: 232px;
+  --sidebar-w: 248px;
   --content-max: 1760px;
   --gap-layout: clamp(16px, 1.45vw, 24px);
   --pad-card: clamp(16px, 1.4vw, 24px);

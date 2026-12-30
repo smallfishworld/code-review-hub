@@ -35,6 +35,18 @@ const NAV_GROUPS: NavGroup[] = [
     titleKey: 'nav.group.workspace',
     items: [
       {
+        to: '/dashboard',
+        labelKey: 'nav.dashboard',
+        icon: (
+          <svg {...iconProps}>
+            <rect x="3.2" y="3.2" width="6" height="6" rx="1.4" />
+            <rect x="10.8" y="3.2" width="6" height="4" rx="1.4" />
+            <rect x="10.8" y="9" width="6" height="7.8" rx="1.4" />
+            <rect x="3.2" y="10.8" width="6" height="6" rx="1.4" />
+          </svg>
+        ),
+      },
+      {
         to: '/repos',
         labelKey: 'nav.repos',
         icon: (
@@ -177,7 +189,7 @@ export function Layout() {
 
   const doLogout = async () => {
     await logout();
-    navigate('/login', { replace: true });
+    navigate('/login', { replace: true, state: undefined });
   };
 
   const rawUserName = status?.displayName ?? status?.username ?? t('common.notLoggedIn');

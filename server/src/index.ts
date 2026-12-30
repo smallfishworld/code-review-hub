@@ -28,6 +28,7 @@ import { SettingsService } from './settings/settingsService.js';
 import { buildSettingsRoutes } from './settings/settingsRoutes.js';
 import { LogService } from './logs/logService.js';
 import { buildLogRoutes } from './logs/logRoutes.js';
+import { buildDashboardRoutes } from './dashboard/dashboardRoutes.js';
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join, resolve } from 'node:path';
@@ -197,6 +198,7 @@ async function main() {
   buildMcpRoutes(db).register(app);
   buildMemoryRoutes(db, credentials, dataDir).register(app);
   buildSettingsRoutes(db, settings).register(app);
+  buildDashboardRoutes(db).register(app);
   const notifications = buildNotificationRoutes(db, credentials, {
     reports,
     senderOptions: {

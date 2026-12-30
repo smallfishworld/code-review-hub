@@ -653,6 +653,9 @@ function TaskDetail({ taskId }: { taskId: number }) {
                 <caption className="visually-hidden">{t('tasks.detail.issueListCaption')}</caption>
                 <thead>
                   <tr>
+                    <th scope="col" className="col-meta">
+                      {t('tasks.detail.colId')}
+                    </th>
                     <th scope="col" className="col-file">
                       {t('tasks.detail.colFile')}
                     </th>
@@ -672,8 +675,24 @@ function TaskDetail({ taskId }: { taskId: number }) {
                   </tr>
                 </thead>
                 <tbody>
-                  {report.data.issues.map((issue) => (
+                  {report.data.issues.map((issue) => {
+                    const defectId = issue.defectId ?? `CRH-${issue.id}`;
+                    return (
                     <tr key={issue.id}>
+                      <td className="col-meta">
+                        <button
+                          type="button"
+                          className="defect-id-chip"
+                          title="点击复制缺陷编号"
+                          onClick={() =>
+                            void copyText(defectId).then((ok) =>
+                              ok ? flash.ok(`已复制 ${defectId}`) : flash.fail('复制失败，请手动复制')
+                            )
+                          }
+                        >
+                          {defectId}
+                        </button>
+                      </td>
                       <td className="mono col-file">{issue.file ?? '—'}</td>
                       <td className="col-meta">{issue.line ?? '—'}</td>
                       <td className="col-meta">
@@ -783,7 +802,8 @@ function TaskDetail({ taskId }: { taskId: number }) {
                         )}
                       </td>
                     </tr>
-                  ))}
+                    );
+                  })}
                 </tbody>
               </table>
             </TableWindow>

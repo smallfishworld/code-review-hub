@@ -1,6 +1,6 @@
 import { useEffect, useId, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { useAuth } from '../auth/AuthContext';
+import { SKIP_RETURN_KEY, useAuth } from '../auth/AuthContext';
 import { errorText, usePageTitle } from '../api/hooks';
 import { PasswordInput } from '../components/PasswordInput';
 import { LanguageSwitcher, useI18n } from '../i18n';
@@ -8,11 +8,16 @@ import { InstallApp } from '../components/InstallApp';
 import { ThemeToggle } from '../theme';
 
 function safeReturnPath(state: unknown): string {
+  try {
+    if (sessionStorage.getItem(SKIP_RETURN_KEY) === '1') return '/dashboard';
+  } catch {
+    // ignore
+  }
   const raw = (state as { from?: unknown } | null)?.from;
   if (typeof raw === 'string' && raw.startsWith('/') && !raw.startsWith('//') && raw !== '/login') {
     return raw;
   }
-  return '/repos';
+  return '/dashboard';
 }
 
 export function LoginPage() {
@@ -44,6 +49,11 @@ export function LoginPage() {
     setError(null);
     try {
       const user = await login(username.trim(), password);
+      try {
+        sessionStorage.removeItem(SKIP_RETURN_KEY);
+      } catch {
+        // ignore
+      }
       if (user.mustChangePassword) {
         navigate('/account', { replace: true, state: { from: returnTo } });
       } else {

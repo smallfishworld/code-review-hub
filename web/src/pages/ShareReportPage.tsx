@@ -22,6 +22,8 @@ type ProgressFilter = 'all' | 'pending' | 'handled';
 
 interface SharedIssue {
   id: number;
+  defectId?: string;
+  fingerprint?: string | null;
   file: string | null;
   line: number | null;
   endLine: number | null;
@@ -576,6 +578,7 @@ function ShareReportView({ token }: { token: string }) {
                   <table className="table report-table">
                     <thead>
                       <tr>
+                        <th className="col-meta">编号</th>
                         <th className="col-file">文件</th>
                         <th className="col-meta">行</th>
                         <th className="col-meta">严重度</th>
@@ -585,8 +588,24 @@ function ShareReportView({ token }: { token: string }) {
                       </tr>
                     </thead>
                     <tbody>
-                      {filteredIssues.map((issue) => (
+                      {filteredIssues.map((issue) => {
+                        const defectId = issue.defectId ?? `CRH-${issue.id}`;
+                        return (
                         <tr key={issue.id} className={issue.feedback ? 'issue-handled' : undefined}>
+                          <td className="col-meta">
+                            <button
+                              type="button"
+                              className="defect-id-chip"
+                              title="点击复制缺陷编号"
+                              onClick={() =>
+                                void copyText(defectId).then((ok) =>
+                                  ok ? flash.ok(`已复制 ${defectId}`) : flash.fail('复制失败，请手动复制')
+                                )
+                              }
+                            >
+                              {defectId}
+                            </button>
+                          </td>
                           <td className="mono col-file">{issue.file ?? '—'}</td>
                           <td className="col-meta mono">{formatLineRange(issue.line, issue.endLine)}</td>
                           <td className="col-meta">
@@ -630,7 +649,9 @@ function ShareReportView({ token }: { token: string }) {
                               <div className="small muted share-feedback-note">
                                 {issue.feedback.verdict === 'wont_fix'
                                   ? `不修复原因：${issue.feedback.note}`
-                                  : `误报原因：${issue.feedback.note}`}
+                                  : issue.feedback.verdict === 'fixed'
+                                    ? `修复说明：${issue.feedback.note}`
+                                    : `误报原因：${issue.feedback.note}`}
                               </div>
                             )}
                             {issue.feedback && (issue.feedback.operatorName || issue.feedback.clientIp) && (
@@ -690,7 +711,8 @@ function ShareReportView({ token }: { token: string }) {
                             )}
                           </td>
                         </tr>
-                      ))}
+                        );
+                      })}
                     </tbody>
                   </table>
                 </TableWindow>

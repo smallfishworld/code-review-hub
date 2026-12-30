@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openDatabase, listTables, SCHEMA_VERSION } from './database.js';
+import { issueFingerprint } from '../memory/suppressFilter.js';
 import type Database from 'better-sqlite3';
 
 let dir: string;
@@ -149,5 +150,214 @@ describe('v21 engine migration', () => {
     });
     expect(db.prepare("INSERT INTO engine(name,kind) VALUES ('Pi','pi')").run().lastInsertRowid).toBe(10);
     expect(() => db.prepare("DELETE FROM engine WHERE id=5").run()).toThrow();
+  });
+});
+
+describe('v25 dashboard migration compatibility', () => {
+  it('upgrades a populated v24 database cleanly, backfills fingerprints, preserves rows, and stays idempotent', () => {
+    db = openDatabase({ dataDir: dir });
+    // Roll back v25 to simulate an existing v24 production database.
+    db.exec(`
+      DELETE FROM schema_migrations WHERE version = 25;
+      DROP INDEX IF EXISTS idx_issue_fingerprint;
+      DROP INDEX IF EXISTS idx_task_author;
+      DROP INDEX IF EXISTS idx_task_commit_date;
+      DROP INDEX IF EXISTS idx_task_created_at;
+      DROP INDEX IF EXISTS idx_feedback_issue_verdict;
+      ALTER TABLE report_issue DROP COLUMN fingerprint;
+      ALTER TABLE user DROP COLUMN vcs_authors;
+      PRAGMA user_version = 24;
+    `);
+
+    const svnRepoId = Number(
+      db.prepare("INSERT INTO repo (type, name, url) VALUES ('svn', 'legacy-svn', 'svn://host/svn')").run()
+        .lastInsertRowid
+    );
+    const gitRepoId = Number(
+      db.prepare("INSERT INTO repo (type, name, url, branch) VALUES ('git', 'legacy-git', 'https://host/git.git', 'main')").run()
+        .lastInsertRowid
+    );
+    const devRoleId = (
+      db.prepare("SELECT id FROM role WHERE name = '开发人员' LIMIT 1").get() as { id: number }
+    ).id;
+    const adminId = Number(
+      db.prepare(
+        `INSERT INTO user (username, display_name, password_hash, is_super_admin, status)
+         VALUES ('admin', '超级管理员', 'scrypt$00$00', 1, 'active')`
+      ).run().lastInsertRowid
+    );
+    const devId = Number(
+      db.prepare(
+        `INSERT INTO user (username, display_name, email, password_hash, role_id, is_super_admin, status)
+         VALUES ('zhangsan', '张三', 'zhangsan@example.com', 'scrypt$00$00', ?, 0, 'active')`
+      ).run(devRoleId).lastInsertRowid
+    );
+
+    const tSvn = Number(
+      db.prepare(
+        `INSERT INTO task (repo_id, node, trigger, status, author, commit_date)
+         VALUES (?, '101', 'auto', 'succeeded', 'zhangsan', '2026-12-20T08:00:00.000Z')`
+      ).run(svnRepoId).lastInsertRowid
+    );
+    const tGit = Number(
+      db.prepare(
+        `INSERT INTO task (repo_id, node, trigger, status, author, commit_date)
+         VALUES (?, 'abc1234def5678', 'auto', 'succeeded', 'lisi', '2026-12-21T16:30:00+08:00')`
+      ).run(gitRepoId).lastInsertRowid
+    );
+    const tNullDate = Number(
+      db.prepare(
+        `INSERT INTO task (repo_id, node, trigger, status, author, commit_date)
+         VALUES (?, '102', 'manual', 'succeeded', 'zhangsan', NULL)`
+      ).run(svnRepoId).lastInsertRowid
+    );
+
+    const rep1 = Number(
+      db.prepare(
+        `INSERT INTO report (task_id, summary, issue_count, raw_path, parsed_ok, engine)
+         VALUES (?, '发现 2 个缺陷', 2, '/tmp/r1.json', 1, 'ocr')`
+      ).run(tSvn).lastInsertRowid
+    );
+    const rep2 = Number(
+      db.prepare(
+        `INSERT INTO report (task_id, summary, issue_count, raw_path, parsed_ok, engine)
+         VALUES (?, '发现 1 个缺陷', 1, '/tmp/r2.json', 1, 'pi')`
+      ).run(tGit).lastInsertRowid
+    );
+    db.prepare(
+      `INSERT INTO report (task_id, summary, issue_count, raw_path, parsed_ok, engine)
+       VALUES (?, '未发现缺陷', 0, '/tmp/r3.json', 1, 'ocr')`
+    ).run(tNullDate);
+
+    const issueNormal = Number(
+      db.prepare(
+        `INSERT INTO report_issue (report_id, file, line, severity, category, description)
+         VALUES (?, 'src/order.ts', 42, 'high', 'bug', '【问题】空指针解引用')`
+      ).run(rep1).lastInsertRowid
+    );
+    const issueNoFile = Number(
+      db.prepare(
+        `INSERT INTO report_issue (report_id, file, line, severity, category, description)
+         VALUES (?, NULL, NULL, 'low', NULL, '通用说明问题')`
+      ).run(rep1).lastInsertRowid
+    );
+    const issueGit = Number(
+      db.prepare(
+        `INSERT INTO report_issue (report_id, file, line, severity, category, description)
+         VALUES (?, 'src/auth.ts', 15, 'critical', 'security', '【问题】SQL 拼接注入')`
+      ).run(rep2).lastInsertRowid
+    );
+
+    db.prepare(
+      `INSERT INTO review_feedback (task_id, issue_id, verdict, note, user_id, operator_name)
+       VALUES (?, ?, 'fixed', '已修复', ?, '张三 (zhangsan)')`
+    ).run(tSvn, issueNormal, devId);
+    db.close();
+
+    // Reopen and run migration v25.
+    db = openDatabase({ dataDir: dir });
+    expect(db.pragma('user_version', { simple: true })).toBe(25);
+    expect(db.pragma('foreign_keys', { simple: true })).toBe(1);
+    expect(db.pragma('foreign_key_check')).toEqual([]);
+
+    const expectedFp1 = issueFingerprint({
+      file: 'src/order.ts',
+      line: 42,
+      category: 'bug',
+      description: '【问题】空指针解引用',
+    });
+    const expectedFp2 = issueFingerprint({
+      file: 'src/auth.ts',
+      line: 15,
+      category: 'security',
+      description: '【问题】SQL 拼接注入',
+    });
+
+    expect(db.prepare('SELECT fingerprint FROM report_issue WHERE id = ?').pluck().get(issueNormal)).toBe(expectedFp1);
+    expect(db.prepare('SELECT fingerprint FROM report_issue WHERE id = ?').pluck().get(issueNoFile)).toBeNull();
+    expect(db.prepare('SELECT fingerprint FROM report_issue WHERE id = ?').pluck().get(issueGit)).toBe(expectedFp2);
+
+    expect(db.prepare('SELECT vcs_authors FROM user WHERE id = ?').pluck().get(adminId)).toBe('[]');
+    expect(db.prepare('SELECT vcs_authors FROM user WHERE id = ?').pluck().get(devId)).toBe('[]');
+    expect(
+      db.prepare('SELECT verdict, note FROM review_feedback WHERE issue_id = ?').get(issueNormal)
+    ).toEqual({ verdict: 'fixed', note: '已修复' });
+
+    const indexes = (
+      db.prepare("SELECT name FROM sqlite_master WHERE type = 'index'").all() as { name: string }[]
+    ).map((r) => r.name);
+    for (const idx of [
+      'idx_issue_fingerprint',
+      'idx_task_author',
+      'idx_task_commit_date',
+      'idx_task_created_at',
+      'idx_feedback_issue_verdict',
+    ]) {
+      expect(indexes).toContain(idx);
+    }
+
+    // Reopen again to confirm idempotency.
+    db.close();
+    db = openDatabase({ dataDir: dir });
+    expect(db.prepare('SELECT COUNT(*) FROM schema_migrations').pluck().get()).toBe(SCHEMA_VERSION);
+    expect(db.prepare('SELECT COUNT(*) FROM report_issue').pluck().get()).toBe(3);
+  });
+
+  it('supports multi-version jump from v20 through v25 with foreign keys intact', () => {
+    db = openDatabase({ dataDir: dir });
+    db.exec(`
+      DELETE FROM schema_migrations WHERE version >= 21;
+      DROP TABLE IF EXISTS memory_evolution_log;
+      DROP TABLE IF EXISTS memory_wiki_fts;
+      DROP TABLE IF EXISTS memory_wiki_page;
+      DROP INDEX IF EXISTS idx_issue_fingerprint;
+      DROP INDEX IF EXISTS idx_task_author;
+      DROP INDEX IF EXISTS idx_task_commit_date;
+      DROP INDEX IF EXISTS idx_task_created_at;
+      DROP INDEX IF EXISTS idx_feedback_issue_verdict;
+      ALTER TABLE report_issue DROP COLUMN fingerprint;
+      ALTER TABLE user DROP COLUMN vcs_authors;
+      ALTER TABLE task DROP COLUMN changed_files;
+      ALTER TABLE task DROP COLUMN pi_stats;
+      ALTER TABLE repo DROP COLUMN pre_review_command;
+      ALTER TABLE repo DROP COLUMN post_review_command;
+      ALTER TABLE provider DROP COLUMN context_window;
+      ALTER TABLE provider DROP COLUMN max_output_tokens;
+      ALTER TABLE provider DROP COLUMN reasoning;
+      ALTER TABLE provider DROP COLUMN max_tokens_field;
+      ALTER TABLE memory_entry DROP COLUMN superseded_by_wiki_id;
+      ALTER TABLE memory_entry DROP COLUMN superseded_by_entry_id;
+      ALTER TABLE memory_entry DROP COLUMN stale;
+      ALTER TABLE memory_entry DROP COLUMN anchor_line;
+      ALTER TABLE memory_entry DROP COLUMN keywords;
+      ALTER TABLE memory_entry DROP COLUMN symbol;
+      ALTER TABLE memory_entry DROP COLUMN exposures;
+      ALTER TABLE memory_entry DROP COLUMN pinned;
+      ALTER TABLE memory_entry DROP COLUMN tier;
+      DROP TABLE engine;
+      CREATE TABLE engine (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE,
+        kind TEXT NOT NULL CHECK (kind IN ('ocr','claude-code','codex','custom-http','custom-script')),
+        config TEXT NOT NULL DEFAULT '{}', credential_id INTEGER REFERENCES credential(id),
+        enabled INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+      );
+      INSERT INTO engine VALUES (3,'OCR','ocr','{}',NULL,1,'c','u');
+      INSERT INTO repo (id,type,name,url,engine_id) VALUES (1,'svn','jump-svn','svn://host/r',3);
+      INSERT INTO task (repo_id,node,trigger,status,author,engine_id) VALUES (1,'10','auto','succeeded','alice',3);
+      INSERT INTO report (task_id,summary,issue_count,raw_path,parsed_ok,engine) VALUES (1,'s',1,'/tmp/j.json',1,'OCR');
+      INSERT INTO report_issue (report_id,file,line,severity,category,description) VALUES (1,'a.ts',1,'medium','bug','desc');
+      PRAGMA user_version = 20;
+    `);
+    db.close();
+
+    db = openDatabase({ dataDir: dir });
+    expect(db.pragma('user_version', { simple: true })).toBe(25);
+    expect(db.pragma('foreign_key_check')).toEqual([]);
+    expect(db.prepare('SELECT fingerprint FROM report_issue WHERE id = 1').pluck().get()).toBe(
+      issueFingerprint({ file: 'a.ts', line: 1, category: 'bug', description: 'desc' })
+    );
+    expect(db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='memory_wiki_page'").pluck().get()).toBe(
+      'memory_wiki_page'
+    );
   });
 });

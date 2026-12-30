@@ -43,6 +43,7 @@ const SYNTHETIC_ADMIN: AuthUser = {
   username: 'admin',
   displayName: '管理员',
   email: null,
+  vcsAuthors: [],
   roleId: null,
   roleName: '超级管理员',
   isSuperAdmin: true,
@@ -203,6 +204,7 @@ export function buildAuthRoutes(
               username: user.username,
               displayName: user.displayName,
               email: user.email,
+              vcsAuthors: user.vcsAuthors,
               roleId: user.roleId,
               roleName: user.roleName,
               isSuperAdmin: user.isSuperAdmin,
@@ -277,11 +279,16 @@ export function buildAuthRoutes(
     app.put('/api/me', async (req, reply) => {
       const user = req.authUser ?? currentUser(req);
       if (!user || user.id === 0) return reply.code(401).send({ message: '未登录或会话已过期' });
-      const body = (req.body ?? {}) as { displayName?: string; email?: string | null };
+      const body = (req.body ?? {}) as {
+        displayName?: string;
+        email?: string | null;
+        vcsAuthors?: string[];
+      };
       try {
         return auth.updateOwnProfile(user.id, {
           displayName: body.displayName,
           email: body.email,
+          vcsAuthors: Array.isArray(body.vcsAuthors) ? body.vcsAuthors : undefined,
         });
       } catch (err) {
         return handleErr(err, reply);
@@ -386,6 +393,7 @@ export function buildAuthRoutes(
       const body = (req.body ?? {}) as {
         displayName?: string;
         email?: string | null;
+        vcsAuthors?: string[];
         roleId?: number | null;
         isSuperAdmin?: boolean;
         status?: 'active' | 'disabled';

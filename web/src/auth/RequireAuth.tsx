@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { useAuth } from '../auth/AuthContext';
+import { SKIP_RETURN_KEY, useAuth } from '../auth/AuthContext';
 import type { Permission } from '../api/client';
 import { useI18n } from '../i18n';
 
@@ -18,7 +18,13 @@ export function RequireAuth({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (loading || !status) return;
     if (status.loginRequired && !status.authenticated) {
-      navigate('/login', { replace: true, state: { from } });
+      let skipReturn = false;
+      try {
+        skipReturn = sessionStorage.getItem(SKIP_RETURN_KEY) === '1';
+      } catch {
+        // ignore
+      }
+      navigate('/login', { replace: true, state: skipReturn ? undefined : { from } });
       return;
     }
     if (mustChangeRedirect) {
@@ -51,7 +57,7 @@ export function RequirePermission({
         <h2>{t('auth.forbiddenTitle')}</h2>
         <p className="muted">{t('auth.forbiddenBody')}</p>
         <div className="actions">
-          <Link to="/repos" className="btn-link secondary">
+          <Link to="/dashboard" className="btn-link secondary">
             {t('auth.backHome')}
           </Link>
         </div>

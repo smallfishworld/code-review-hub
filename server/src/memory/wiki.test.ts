@@ -49,8 +49,8 @@ afterEach(async () => {
 
 describe('migration v24 + lifecycle columns', () => {
   it('reaches schema v24 with wiki tables, FTS triggers, changed_files, evolution log, and backfill', () => {
-    expect(SCHEMA_VERSION).toBe(24);
-    expect(db.pragma('user_version', { simple: true })).toBe(24);
+    expect(SCHEMA_VERSION).toBeGreaterThanOrEqual(24);
+    expect(db.pragma('user_version', { simple: true })).toBe(SCHEMA_VERSION);
 
     // Confirm candidate backfill logic on simulated pre-v24 entries
     const eLow = store.create({

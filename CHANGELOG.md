@@ -5,6 +5,30 @@ When preparing a new release, add a `## [X.Y.Z] - YYYY-MM-DD` section with `### 
 
 ---
 
+## [0.4.0] - 2026-12-30
+
+### English
+
+- **Quality Dashboard as New Default Homepage (`/dashboard`)**: Replaced `/repos` as the default landing page and post-login redirect with a responsive Quality Dashboard featuring three task-oriented views automatically mapped per account without exposing role/permission labels:
+  - **Overview (`总览大屏`)**: Real-time operations strip (auto-refresh 15s/30s/60s/pause + fullscreen mode, running/queued/today completed/24h failures/active monitors), 6 KPI tiles, 3 interactive SVG donut charts (severity / status / category), commit-date trend chart, and repo/author/engine breakdown rankings.
+  - **Repository Analysis (`仓库分析`)**: Stacked per-developer defect bar chart with 2x HiDPI Canvas PNG export, formatted group reminder text copy, authenticated UTF-8 BOM CSV export (with formula-injection neutralization), and a spacious searchable table with a full-viewport wide modal (`宽屏查看`).
+  - **My Defects (`我的缺陷`)**: Personal defect workbench matched by configurable VCS author aliases (`user.vcs_authors`, editable inline or in Account settings) with status quick-tabs and inline feedback actions (`fixed` / `false_positive` / `wont_fix` / revoke).
+- **Commit-Time & VCS Node-Range Filtering**: All dashboard time filters and trends are anchored to code commit time (`COALESCE(NULLIF(task.commit_date, ''), task.created_at)`) normalized via SQLite `julianday()`. Added `fromNode ~ toNode` filtering supporting SVN integer revisions (with optional `r` prefix) and Git SHA prefix matching/commit-time windows, plus multi-select popovers for repositories, authors, engines, severities, categories, and verdicts.
+- **Dual Defect Identification (`CRH-<id>` + `fingerprint`)**: Exposed stable human-readable defect IDs (`CRH-<id>`) across the dashboard, task detail, share report page (click-to-copy), and CSV export column 1. Added DB migration v25 to persist `report_issue.fingerprint` (backfilled for historical rows), `user.vcs_authors`, and dashboard query indexes.
+- **UI & Feedback Fixes**: Fixed logout redirect leaking previous dashboard view parameters across accounts, fixed share page note labels for `fixed` verdicts, aligned MultiSelect options horizontally, kept 3-column donut legends side-by-side, fixed wide modal pagination layout, prevented mid-extension file path wrapping, moved desktop toasts to top-right, and widened the sidebar slightly to prevent display name truncation.
+
+### 简体中文
+
+- **质量看板成为全新默认首页（`/dashboard`）**：将根路由 `/` 与登录后默认跳转从 `/repos` 调整为「质量看板」，按登录账号自动映射默认视角，且不在界面暴露任何角色/权限名称：
+  - **总览大屏**：实时监测条（15/30/60 秒自动刷新/暂停 + 大屏全屏，运行中/排队中/今日完成/近24h失败/活跃监控）、6 项核心 KPI、3 个可交互原生 SVG 环形图（严重等级/处理状态/缺陷类型）、按提交日期趋势图及仓库/人员/引擎多维排行。
+  - **仓库分析**：按处理状态堆叠的人员缺陷分布柱状图（支持 2x 高清 PNG 导出）、一键复制群提醒文案、带认证与公式注入防护的 UTF-8 BOM CSV 报表导出，以及支持宽屏弹窗（`宽屏查看`）的分页检索明细表。
+  - **我的缺陷**：支持配置代码提交人别名（`user.vcs_authors`，支持看板内与「我的账号」页维护），默认聚焦待处理缺陷，支持行内直接标记 `已修复` / `误报` / `不修复` 与撤销。
+- **代码提交时间口径与上库节点范围过滤**：时间筛选与趋势图统一按代码提交时间（`COALESCE(NULLIF(task.commit_date, ''), task.created_at)`）并通过 SQLite `julianday()` 跨时区归一化比较；新增「上库节点范围」过滤（支持 SVN 版本号及 `r` 前缀区间，Git SHA 前缀精确匹配或提交时间窗口），以及仓库/人员/引擎/等级/类型/状态六维多选筛选。
+- **双 ID 缺陷体系（`CRH-<id>` + 逻辑指纹 `fingerprint`）**：在看板、任务报告详情、免登录分享页（点击复制）与导出 CSV 首列统一展示 `CRH-<id>` 缺陷编号并支持直接检索；新增数据库迁移 v25 持久化 `report_issue.fingerprint`（自动回填历史数据）、`user.vcs_authors` 及看板查询索引。
+- **实测缺陷修复**：修复退出后跨账号串视图、分享页 `已标修复` 备注误显示为「误报原因」、多选下拉选项竖排、三列环形图第 3 个图例换行、宽屏弹窗底部分页遮挡、侧边栏用户名与节点占位符截断、文件路径扩展名折行以及 Toast 遮挡表格操作按钮等问题。
+
+---
+
 ## [0.3.2] - 2026-12-29
 
 ### English

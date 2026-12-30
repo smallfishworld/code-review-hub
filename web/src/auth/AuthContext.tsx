@@ -17,6 +17,7 @@ import {
 } from '../api/client';
 
 const TOKEN_KEY = 'crp_token';
+export const SKIP_RETURN_KEY = 'crp_skip_return';
 
 interface AuthState {
   status: AuthStatus | null;
@@ -68,6 +69,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   );
 
   const logout = useCallback(async () => {
+    try {
+      sessionStorage.setItem(SKIP_RETURN_KEY, '1');
+    } catch {
+      // ignore storage errors
+    }
     try {
       await api.post('/api/auth/logout');
     } catch {

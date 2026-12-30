@@ -4,6 +4,8 @@ import {
   AuditLogger,
   SessionStore,
   hashPassword,
+  normalizeVcsAuthors,
+  parseVcsAuthorsJson,
   validateNewPassword,
   validateUsername,
   type AuthUser,
@@ -41,6 +43,7 @@ export interface UserDto {
   username: string;
   displayName: string;
   email: string | null;
+  vcsAuthors: string[];
   roleId: number | null;
   roleName: string | null;
   isSuperAdmin: boolean;
@@ -311,6 +314,7 @@ export class UserService {
     input: {
       displayName?: string;
       email?: string | null;
+      vcsAuthors?: string[];
       roleId?: number | null;
       isSuperAdmin?: boolean;
       status?: 'active' | 'disabled';
@@ -358,6 +362,9 @@ export class UserService {
     const displayName =
       input.displayName !== undefined ? input.displayName.trim() || target.displayName : target.displayName;
     const email = input.email !== undefined ? (input.email?.trim() || null) : target.email;
+    const vcsAuthors =
+      input.vcsAuthors !== undefined ? normalizeVcsAuthors(input.vcsAuthors) : target.vcsAuthors;
+    const vcsAuthorsJson = JSON.stringify(vcsAuthors);
 
     // Atomically enforce "at least one active super admin" and persist the update.
     // Re-enabling an account also clears any prior login lockout.
@@ -376,21 +383,21 @@ export class UserService {
         this.db
           .prepare(
             `UPDATE user
-             SET display_name = ?, email = ?, role_id = ?, is_super_admin = ?, status = ?,
+             SET display_name = ?, email = ?, vcs_authors = ?, role_id = ?, is_super_admin = ?, status = ?,
                  failed_logins = 0, locked_until = NULL,
                  updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
              WHERE id = ?`
           )
-          .run(displayName, email, nextRoleId, nextSuper ? 1 : 0, nextStatus, id);
+          .run(displayName, email, vcsAuthorsJson, nextRoleId, nextSuper ? 1 : 0, nextStatus, id);
       } else {
         this.db
           .prepare(
             `UPDATE user
-             SET display_name = ?, email = ?, role_id = ?, is_super_admin = ?, status = ?,
+             SET display_name = ?, email = ?, vcs_authors = ?, role_id = ?, is_super_admin = ?, status = ?,
                  updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
              WHERE id = ?`
           )
-          .run(displayName, email, nextRoleId, nextSuper ? 1 : 0, nextStatus, id);
+          .run(displayName, email, vcsAuthorsJson, nextRoleId, nextSuper ? 1 : 0, nextStatus, id);
       }
     });
     tx.immediate();
@@ -449,6 +456,7 @@ export class UserService {
       username: r.username as string,
       displayName: r.display_name as string,
       email: (r.email as string | null) ?? null,
+      vcsAuthors: parseVcsAuthorsJson(r.vcs_authors as string | null),
       roleId: (r.role_id as number | null) ?? null,
       roleName: (r.role_name as string | null) ?? null,
       isSuperAdmin: r.is_super_admin === 1,

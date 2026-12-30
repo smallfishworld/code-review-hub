@@ -99,6 +99,8 @@ export class ShareService {
     report: { summary: string | null; issueCount: number; parsedOk: boolean; createdAt: string } | null;
     issues: {
       id: number;
+      defectId: string;
+      fingerprint: string | null;
       file: string | null;
       line: number | null;
       endLine: number | null;
@@ -166,6 +168,8 @@ export class ShareService {
     const issues = report
       ? this.reports.issues(taskId, { sortBySeverity: true }).map((i) => ({
           id: i.id,
+          defectId: i.defectId,
+          fingerprint: i.fingerprint,
           file: i.file,
           line: i.line,
           endLine: i.endLine,

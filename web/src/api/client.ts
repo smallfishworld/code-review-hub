@@ -149,6 +149,8 @@ export type ReviewVerdict = 'false_positive' | 'fixed' | 'wont_fix';
 
 export interface ReportIssue {
   id: number;
+  defectId?: string;
+  fingerprint?: string | null;
   file: string | null;
   line: number | null;
   endLine?: number | null;
@@ -299,6 +301,7 @@ export interface AuthUserInfo {
   username: string;
   displayName: string;
   email: string | null;
+  vcsAuthors?: string[];
   roleId: number | null;
   roleName: string | null;
   isSuperAdmin: boolean;
@@ -333,6 +336,7 @@ export interface UserDto {
   username: string;
   displayName: string;
   email: string | null;
+  vcsAuthors?: string[];
   roleId: number | null;
   roleName: string | null;
   isSuperAdmin: boolean;
@@ -611,4 +615,209 @@ export interface FeedbackOutcome {
   feedbackId: number;
   memoryId: number | null;
   memoryAction: 'created' | 'reinforced' | 'none';
+}
+
+// --- quality dashboard -------------------------------------------------------
+
+export type DefectVerdict = 'pending' | 'fixed' | 'false_positive' | 'wont_fix';
+
+export interface DashboardFilterParams {
+  repoIds?: number[];
+  authors?: string[];
+  engines?: string[];
+  severities?: string[];
+  categories?: string[];
+  verdicts?: DefectVerdict[];
+  days?: number;
+  from?: string;
+  to?: string;
+  fromNode?: string;
+  toNode?: string;
+  q?: string;
+  mine?: boolean;
+}
+
+export interface DashboardNodeFilterInfo {
+  mode: 'svn' | 'git' | 'mixed';
+  resolved: boolean;
+  fromNode: string | null;
+  toNode: string | null;
+  warning?: string;
+}
+
+export interface DashboardMyMatchInfo {
+  aliases: string[];
+  configured: boolean;
+}
+
+export interface DashboardLiveStatus {
+  runningTasks: number;
+  runningItems: {
+    id: number;
+    repoId: number;
+    repoName: string;
+    node: string;
+    author: string | null;
+    engineName: string;
+    startedAt: string | null;
+  }[];
+  queuedTasks: number;
+  todayCompleted: number;
+  recentFailures24h: number;
+  activeRepos: number;
+  totalRepos: number;
+  activeMonitors: number;
+  serverTime: string;
+}
+
+export interface DashboardBreakdownRow {
+  key: string;
+  count: number;
+}
+
+export interface DashboardRepoRow {
+  repoId: number;
+  repoName: string;
+  repoType: string;
+  tasks: number;
+  issues: number;
+  pending: number;
+  fixed: number;
+  falsePositive: number;
+  wontFix: number;
+  critical: number;
+  high: number;
+  fixRate: number;
+  falsePositiveRate: number;
+}
+
+export interface DashboardAuthorRow {
+  author: string;
+  tasks: number;
+  issues: number;
+  pending: number;
+  fixed: number;
+  falsePositive: number;
+  wontFix: number;
+  critical: number;
+  high: number;
+  fixRate: number;
+  falsePositiveRate: number;
+}
+
+export interface DashboardEngineRow {
+  engine: string;
+  tasks: number;
+  issues: number;
+  pending: number;
+  fixed: number;
+  falsePositive: number;
+  wontFix: number;
+  fixRate: number;
+  falsePositiveRate: number;
+}
+
+export interface DashboardTrendRow {
+  date: string;
+  total: number;
+  pending: number;
+  fixed: number;
+  falsePositive: number;
+  wontFix: number;
+}
+
+export interface DashboardOverview {
+  kpi: {
+    totalTasks: number;
+    succeededTasks: number;
+    failedTasks: number;
+    totalIssues: number;
+    uniqueFingerprints: number;
+    fixedCount: number;
+    falsePositiveCount: number;
+    wontFixCount: number;
+    pendingCount: number;
+    criticalCount: number;
+    highCount: number;
+    mediumCount: number;
+    lowCount: number;
+    fixRate: number;
+    falsePositiveRate: number;
+    resolutionRate: number;
+  };
+  bySeverity: DashboardBreakdownRow[];
+  byCategory: DashboardBreakdownRow[];
+  byVerdict: DashboardBreakdownRow[];
+  byEngine: DashboardEngineRow[];
+  byRepo: DashboardRepoRow[];
+  byAuthor: DashboardAuthorRow[];
+  trend: DashboardTrendRow[];
+  filterOptions: {
+    repos: { id: number; name: string; type: string }[];
+    authors: string[];
+    engines: string[];
+    categories: string[];
+    severities: string[];
+  };
+  myMatchInfo: DashboardMyMatchInfo | null;
+  nodeFilterInfo: DashboardNodeFilterInfo | null;
+}
+
+export interface DashboardIssueItem {
+  id: number;
+  defectId: string;
+  fingerprint: string | null;
+  taskId: number;
+  repoId: number;
+  repoName: string;
+  repoType: string;
+  node: string;
+  author: string | null;
+  engineName: string;
+  commitDate: string;
+  commitMessage: string | null;
+  file: string | null;
+  line: number | null;
+  endLine: number | null;
+  severity: string | null;
+  category: string | null;
+  description: string;
+  suggestion: string | null;
+  verdict: DefectVerdict;
+  feedbackNote: string | null;
+  feedbackOperator: string | null;
+  feedbackAt: string | null;
+  suppressed: boolean;
+}
+
+export interface DashboardIssueList {
+  total: number;
+  items: DashboardIssueItem[];
+  myMatchInfo: DashboardMyMatchInfo | null;
+  nodeFilterInfo: DashboardNodeFilterInfo | null;
+}
+
+export async function downloadAuthorizedCsv(path: string, fallbackName: string): Promise<string> {
+  const headers: Record<string, string> = {};
+  if (authToken) headers.authorization = `Bearer ${authToken}`;
+  const res = await fetch(path, { method: 'GET', headers });
+  if (res.status === 401) {
+    onUnauthorized?.();
+  }
+  if (!res.ok) {
+    throw new Error(translate('common.requestFailed', { status: res.status }));
+  }
+  const cd = res.headers.get('content-disposition') ?? '';
+  const nameMatch = /filename="([^"]+)"/i.exec(cd);
+  const filename = nameMatch ? nameMatch[1] : fallbackName;
+  const blob = await res.blob();
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  return filename;
 }

@@ -28,6 +28,10 @@ const EnginesPage = lazy(async () => ({
   default: (await import('./pages/EnginesPage')).EnginesPage,
 }));
 
+const DashboardPage = lazy(async () => ({
+  default: (await import('./pages/DashboardPage')).DashboardPage,
+}));
+
 export default function App() {
   return (
     <I18nProvider>
@@ -49,7 +53,15 @@ export default function App() {
                     </RequireAuth>
                   }
                 >
-                  <Route index element={<Navigate to="/repos" replace />} />
+                  <Route index element={<Navigate to="/dashboard" replace />} />
+                  <Route
+                    path="/dashboard"
+                    element={
+                      <Suspense fallback={<progress />}>
+                        <DashboardPage />
+                      </Suspense>
+                    }
+                  />
                   <Route path="/repos" element={<ReposPage />} />
                   <Route path="/monitor" element={<MonitorPage />} />
                   <Route
@@ -116,7 +128,7 @@ export default function App() {
                     }
                   />
                 </Route>
-                <Route path="*" element={<Navigate to="/repos" replace />} />
+                <Route path="*" element={<Navigate to="/dashboard" replace />} />
               </Routes>
               </BrowserRouter>
             </ConfirmProvider>

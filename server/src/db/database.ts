@@ -1,10 +1,11 @@
 import Database from 'better-sqlite3';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
+import { issueFingerprint } from '../memory/suppressFilter.js';
 
 export type RepoType = 'svn' | 'git';
 
-export const SCHEMA_VERSION = 24;
+export const SCHEMA_VERSION = 25;
 
 /**
  * Ordered, append-only list of migrations. Each entry runs once, tracked in
@@ -816,6 +817,45 @@ const MIGRATIONS: {
     name: 'project-memory-v2-wiki-and-lifecycle',
     up: (db) => {
       addMemoryV2Tables(db);
+    },
+  },
+  {
+    version: 25,
+    name: 'dashboard-defect-fingerprint-and-vcs-authors',
+    up: (db) => {
+      db.exec(`
+        ALTER TABLE report_issue ADD COLUMN fingerprint TEXT;
+        ALTER TABLE user ADD COLUMN vcs_authors TEXT NOT NULL DEFAULT '[]';
+        CREATE INDEX IF NOT EXISTS idx_issue_fingerprint ON report_issue(fingerprint);
+        CREATE INDEX IF NOT EXISTS idx_task_author ON task(author);
+        CREATE INDEX IF NOT EXISTS idx_task_commit_date ON task(commit_date);
+        CREATE INDEX IF NOT EXISTS idx_task_created_at ON task(created_at);
+        CREATE INDEX IF NOT EXISTS idx_feedback_issue_verdict ON review_feedback(issue_id, verdict);
+      `);
+
+      const rows = db
+        .prepare(
+          `SELECT id, file, line, category, description
+           FROM report_issue
+           WHERE fingerprint IS NULL`
+        )
+        .all() as {
+        id: number;
+        file: string | null;
+        line: number | null;
+        category: string | null;
+        description: string;
+      }[];
+      const updateFp = db.prepare('UPDATE report_issue SET fingerprint = ? WHERE id = ?');
+      for (const row of rows) {
+        const fp = issueFingerprint({
+          file: row.file,
+          line: row.line,
+          category: row.category,
+          description: row.description,
+        });
+        if (fp) updateFp.run(fp, row.id);
+      }
     },
   },
 ];

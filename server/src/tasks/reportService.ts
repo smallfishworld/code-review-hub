@@ -1,11 +1,12 @@
 import type Database from 'better-sqlite3';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { matchSuppressions } from '../memory/suppressFilter.js';
+import { matchSuppressions, issueFingerprint } from '../memory/suppressFilter.js';
 import type { FeedbackVerdict } from '../memory/feedback.js';
 import type { PiStats } from '../engines/pi/contracts.js';
 import { validatePiReport } from '../engines/pi/piTools.js';
 import type { NormalizedReport } from '../engines/types.js';
+import { formatDefectId } from './defectId.js';
 
 /**
  * Persists normalized reports and can rebuild indexes from historical ocr JSON.
@@ -130,6 +131,8 @@ interface IssueFeedback {
 
 export interface StoredIssue {
   id: number;
+  defectId: string;
+  fingerprint: string | null;
   file: string | null;
   line: number | null;
   /** Optional end line (engines that report a range). */
@@ -325,8 +328,8 @@ export class ReportService {
       if (comments) {
         const insertIssue = this.db
           .prepare(
-            `INSERT INTO report_issue (report_id, file, line, end_line, severity, category, description, suggestion)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+            `INSERT INTO report_issue (report_id, file, line, end_line, severity, category, description, suggestion, fingerprint)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
           );
         // Engines occasionally emit the same finding twice (observed: ocr's
         // double agent pass records one code_comment per pass). Report views
@@ -343,15 +346,23 @@ export class ReportService {
           ].join('|');
           if (seen.has(key)) continue;
           seen.add(key);
+          const line = c.startLine ?? c.endLine ?? null;
+          const fingerprint = issueFingerprint({
+            file: c.path ?? null,
+            line,
+            category: c.category ?? null,
+            description: c.content ?? '',
+          });
           insertIssue.run(
             reportId,
             c.path ?? null,
-            c.startLine ?? c.endLine ?? null,
+            line,
             c.endLine ?? null,
             c.severity ?? null,
             c.category ?? null,
             c.content ?? '',
-            c.suggestion ?? null
+            c.suggestion ?? null,
+            fingerprint
           );
           inserted++;
         }
@@ -403,6 +414,8 @@ export class ReportService {
       .all(row.id) as Record<string, unknown>[];
     return rows.map((r) => ({
       id: r.id as number,
+      defectId: formatDefectId(r.id as number),
+      fingerprint: (r.fingerprint as string | null) ?? null,
       file: (r.file as string | null) ?? null,
       line: (r.line as number | null) ?? null,
       endLine: (r.end_line as number | null) ?? null,

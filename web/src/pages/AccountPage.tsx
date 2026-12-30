@@ -25,13 +25,14 @@ function safeReturnPath(state: unknown): string {
   if (typeof raw === 'string' && raw.startsWith('/') && !raw.startsWith('//') && raw !== '/account') {
     return raw;
   }
-  return '/repos';
+  return '/dashboard';
 }
 
 export function AccountPage() {
   const { status } = useAuth();
   const user = status?.user;
-  return <AccountView key={`${user?.id ?? 'none'}:${user?.displayName ?? ''}:${user?.email ?? ''}`} />;
+  const authorKey = (user?.vcsAuthors ?? []).join(',');
+  return <AccountView key={`${user?.id ?? 'none'}:${user?.displayName ?? ''}:${user?.email ?? ''}:${authorKey}`} />;
 }
 
 function AccountView() {
@@ -46,6 +47,7 @@ function AccountView() {
 
   const [displayName, setDisplayName] = useState(user?.displayName ?? '');
   const [email, setEmail] = useState(user?.email ?? '');
+  const [vcsAuthorsText, setVcsAuthorsText] = useState((user?.vcsAuthors ?? []).join(', '));
   const [profileBusy, setProfileBusy] = useState(false);
 
   const [currentPassword, setCurrentPassword] = useState('');
@@ -56,6 +58,7 @@ function AccountView() {
   const ids = {
     displayName: useId(),
     email: useId(),
+    vcsAuthors: useId(),
     current: useId(),
     next: useId(),
     confirm: useId(),
@@ -65,7 +68,15 @@ function AccountView() {
     e.preventDefault();
     setProfileBusy(true);
     try {
-      await api.put('/api/me', { displayName: displayName.trim(), email: email.trim() || null });
+      const vcsAuthors = vcsAuthorsText
+        .split(/[,，\n]+/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+      await api.put('/api/me', {
+        displayName: displayName.trim(),
+        email: email.trim() || null,
+        vcsAuthors,
+      });
       await refresh();
       flash.ok('个人资料已更新');
     } catch (err) {
@@ -170,6 +181,15 @@ function AccountView() {
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 placeholder="name@company.com"
+              />
+            </label>
+            <label htmlFor={ids.vcsAuthors}>
+              代码提交人别名（用于「我的缺陷」自动匹配）
+              <input
+                id={ids.vcsAuthors}
+                value={vcsAuthorsText}
+                onChange={(e) => setVcsAuthorsText(e.target.value)}
+                placeholder="例如：zhangsan, Zhang San（逗号分隔，留空按用户名/显示名匹配）"
               />
             </label>
             <div className="actions">

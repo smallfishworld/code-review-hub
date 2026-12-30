@@ -18,12 +18,39 @@ export interface AuthUser {
   username: string;
   displayName: string;
   email: string | null;
+  vcsAuthors: string[];
   roleId: number | null;
   roleName: string | null;
   isSuperAdmin: boolean;
   permissions: Permission[];
   mustChangePassword: boolean;
   status: 'active' | 'disabled';
+}
+
+export function normalizeVcsAuthors(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of raw) {
+    if (typeof item !== 'string') continue;
+    const trimmed = item.trim().slice(0, 80);
+    if (!trimmed) continue;
+    const key = trimmed.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(trimmed);
+    if (out.length >= 20) break;
+  }
+  return out;
+}
+
+export function parseVcsAuthorsJson(text: string | null | undefined): string[] {
+  if (!text) return [];
+  try {
+    return normalizeVcsAuthors(JSON.parse(text));
+  } catch {
+    return [];
+  }
 }
 
 export const ADMIN_USERNAME = 'admin';
@@ -92,6 +119,7 @@ interface JoinedUserRow {
   username: string;
   display_name: string;
   email: string | null;
+  vcs_authors?: string | null;
   password_hash: string;
   role_id: number | null;
   role_name: string | null;
@@ -113,6 +141,7 @@ function rowToAuthUser(row: JoinedUserRow): AuthUser {
     username: row.username,
     displayName: row.display_name,
     email: row.email,
+    vcsAuthors: parseVcsAuthorsJson(row.vcs_authors),
     roleId: row.role_id,
     roleName: row.role_name,
     isSuperAdmin,
@@ -154,7 +183,7 @@ export class SessionStore {
     const row = this.db
       .prepare(
         `SELECT s.expires_at,
-                u.id, u.username, u.display_name, u.email, u.password_hash,
+                u.id, u.username, u.display_name, u.email, u.vcs_authors, u.password_hash,
                 u.role_id, u.is_super_admin, u.status, u.must_change_password,
                 u.failed_logins, u.locked_until,
                 r.name AS role_name, r.permissions AS role_permissions
@@ -375,7 +404,7 @@ export class AuthService {
   getUserById(id: number): AuthUser | null {
     const row = this.db
       .prepare(
-        `SELECT u.id, u.username, u.display_name, u.email, u.password_hash,
+        `SELECT u.id, u.username, u.display_name, u.email, u.vcs_authors, u.password_hash,
                 u.role_id, u.is_super_admin, u.status, u.must_change_password,
                 u.failed_logins, u.locked_until,
                 r.name AS role_name, r.permissions AS role_permissions
@@ -395,7 +424,7 @@ export class AuthService {
     }
     const row = this.db
       .prepare(
-        `SELECT u.id, u.username, u.display_name, u.email, u.password_hash,
+        `SELECT u.id, u.username, u.display_name, u.email, u.vcs_authors, u.password_hash,
                 u.role_id, u.is_super_admin, u.status, u.must_change_password,
                 u.failed_logins, u.locked_until,
                 r.name AS role_name, r.permissions AS role_permissions
@@ -520,19 +549,24 @@ export class AuthService {
     });
   }
 
-  updateOwnProfile(userId: number, input: { displayName?: string; email?: string | null }): AuthUser {
+  updateOwnProfile(
+    userId: number,
+    input: { displayName?: string; email?: string | null; vcsAuthors?: string[] }
+  ): AuthUser {
     const current = this.getUserById(userId);
     if (!current) throw new AuthError('用户不存在', 404);
     const displayName =
       input.displayName !== undefined ? input.displayName.trim() || current.displayName : current.displayName;
     const email = input.email !== undefined ? (input.email?.trim() || null) : current.email;
+    const vcsAuthors =
+      input.vcsAuthors !== undefined ? normalizeVcsAuthors(input.vcsAuthors) : current.vcsAuthors;
     this.db
       .prepare(
         `UPDATE user
-         SET display_name = ?, email = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+         SET display_name = ?, email = ?, vcs_authors = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
          WHERE id = ?`
       )
-      .run(displayName, email, userId);
+      .run(displayName, email, JSON.stringify(vcsAuthors), userId);
     return this.getUserById(userId)!;
   }
 
