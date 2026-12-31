@@ -703,7 +703,7 @@ export const en: Record<MessageKey, string> = {
   'notifications.form.apiUrl': 'Push API URL',
   'notifications.form.titleLimit': 'Title length limit (optional)',
   'notifications.form.bodyLimit': 'Body length limit (optional)',
-  'notifications.form.pushHint': 'One message per recipient: success notifications go to the commit author, failure alerts go to admins (comma-separated). Request body is {items:[{receiverUid,title,body,url}]}; custom headers (e.g. gateway keys) are stored encrypted. Templates share the bot placeholders: the first template line becomes the title, the rest the body.',
+  'notifications.form.pushHint': 'One message per recipient: success notifications go to the commit author, failure alerts go to admins (comma-separated). Request body is {items:[{receiverUid,title,body,url,level}]}; custom headers (e.g. gateway keys) are stored encrypted. Templates share the bot placeholders: the first template line becomes the title, the rest the body.',
   'notifications.form.gatewayTemplateHint': 'The first template line is the title, the rest the body; leave blank for the default template.',
   'notifications.form.headers': 'Custom Headers (`Name: Value` per line, optional)',
   'notifications.form.template': 'Message Template',

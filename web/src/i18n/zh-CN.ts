@@ -701,7 +701,7 @@ export const zhCN = {
   'notifications.form.apiUrl': '推送接口地址',
   'notifications.form.titleLimit': '标题长度上限（可选，留空不限制）',
   'notifications.form.bodyLimit': '正文长度上限（可选，留空不限制）',
-  'notifications.form.pushHint': '按收件人逐条推送：成功通知发给上库人（多个管理员用逗号分隔），失败告警发给管理员。请求体为 {items:[{receiverUid,title,body,url}]}，自定义 Header（如网关密钥）加密存储。消息模板与机器人渠道共用占位符：模板第一行为标题，其余为正文。',
+  'notifications.form.pushHint': '按收件人逐条推送：成功通知发给上库人（多个管理员用逗号分隔），失败告警发给管理员。请求体为 {items:[{receiverUid,title,body,url,level}]}，自定义 Header（如网关密钥）加密存储。消息模板与机器人渠道共用占位符：模板第一行为标题，其余为正文。',
   'notifications.form.gatewayTemplateHint': '网关模板第一行为标题，其余为正文；留空使用默认模板。',
   'notifications.form.headers': '自定义 Header（每行 `名称: 值`，可选）',
   'notifications.form.template': '消息模板',

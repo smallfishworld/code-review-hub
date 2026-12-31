@@ -8,6 +8,9 @@
 
 export type ChannelType = 'email' | 'chat' | 'gateway';
 
+/** Structured notification severity level aligned with push gateways. */
+export type NotificationLevel = 'info' | 'success' | 'warning' | 'error';
+
 /** Global trigger rule — applies uniformly to all channels. */
 export type NotificationTrigger = 'all' | 'failed_only' | 'success_only';
 
@@ -37,7 +40,7 @@ export interface ChatChannelConfig {
  * Non-secret configuration for the gateway channel.
  *
  * Contract: for every recipient the channel POSTs
- * `{items: [{receiverUid, title, body?, url?}]}` to `apiUrl`. Any push
+ * `{items: [{receiverUid, title, body?, url?, level?}]}` to `apiUrl`. Any push
  * gateway implementing this envelope works — auth goes in `headers`
  * (stored encrypted alongside the URL). `titleLimit` / `bodyLimit` are
  * optional per-channel message length caps; unset means no cap (the
@@ -65,6 +68,7 @@ export interface NotificationContext {
   /** Commit date, local time (e.g. 2026-11-27 16:59). */
   commit_date: string;
   status: string;
+  level?: NotificationLevel;
   summary: string;
   issue_count?: string;
   report_url: string;

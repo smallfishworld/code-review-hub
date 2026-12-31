@@ -34,6 +34,7 @@ Content-Type: application/json
 | `{{commit_message}}` | 上库日志（commit message，入队时快照） | `修复登录超时` |
 | `{{commit_date}}` | 上库时间（本地时区，`YYYY-MM-DD HH:mm`） | `2026-11-27 16:59` |
 | `{{status}}` | 评审状态 | `成功` / `失败` |
+| `{{level}}` | 结构化级别（供推送网关映射告警等级） | `info` / `success` / `warning` / `error` |
 | `{{summary}}` | 评审摘要（失败时为失败原因） | ... |
 | `{{report_url}}` | 报告页面链接 | `http://hub/tasks/42` |
 

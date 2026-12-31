@@ -1,6 +1,6 @@
 import type { ChannelService } from './channelService.js';
 import { renderTemplate } from './chatChannel.js';
-import type { NotificationContext } from './types.js';
+import type { NotificationContext, NotificationLevel } from './types.js';
 
 /**
  * Gateway channel ('gateway' type): point-to-point message delivery through
@@ -10,7 +10,7 @@ import type { NotificationContext } from './types.js';
  *  - success notifications carry the commit author's account id;
  *  - admin alerts (failure / registration) carry a comma-joined admin list.
  * The field is split and delivered as one batch POST:
- * `{items: [{receiverUid, title, body, url}]}` — any gateway implementing
+ * `{items: [{receiverUid, title, body, url, level?}]}` — any gateway implementing
  * this envelope works. Auth and routing specifics (which header carries the
  * key, account-id format, rate limits) are concerns of the gateway service,
  * not of this platform.
@@ -47,10 +47,13 @@ export function parseReceivers(author: string): string[] {
   return [...seen];
 }
 
+const VALID_LEVELS: readonly NotificationLevel[] = ['info', 'success', 'warning', 'error'];
+
 export interface GatewayMessage {
   title: string;
   body?: string;
   url?: string;
+  level?: NotificationLevel;
 }
 
 function clip(value: string, limit?: number): string {
@@ -73,7 +76,14 @@ export function buildGatewayMessage(
   const title = clip(titleLine.trim(), options.titleLimit);
   const body = clip(rest.join('\n').trim(), options.bodyLimit);
   const url = /^https?:\/\//i.test(context.report_url) ? context.report_url : undefined;
-  return { title, body: body || undefined, url };
+  const level =
+    context.level && VALID_LEVELS.includes(context.level) ? context.level : undefined;
+  return {
+    title,
+    body: body || undefined,
+    url,
+    ...(level ? { level } : {}),
+  };
 }
 
 interface BatchResponse {

@@ -303,11 +303,12 @@ describe('gateway channel', () => {
       expect(received).toHaveLength(1);
       expect(received[0].headers['x-gateway-key']).toBe('secret-key');
       const body = JSON.parse(received[0].body) as {
-        items: { receiverUid: string; title: string; url: string }[];
+        items: { receiverUid: string; title: string; url: string; level?: string }[];
       };
       expect(body.items).toHaveLength(1);
       expect(body.items[0].receiverUid).toBe('zhangsan');
       expect(body.items[0].title).toContain('demo-repo');
+      expect(body.items[0].level).toBe('info');
     } finally {
       server.close();
     }

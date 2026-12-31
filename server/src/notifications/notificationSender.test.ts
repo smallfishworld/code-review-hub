@@ -11,7 +11,7 @@ import { ChannelService } from './channelService.js';
 import { EmailChannel, type SmtpSettings, type MailTransport } from './emailChannel.js';
 import { ChatChannel } from './chatChannel.js';
 import { GatewayChannel } from './gatewayChannel.js';
-import { NotificationSender, formatNotificationSummary } from './notificationSender.js';
+import { NotificationSender, deriveNotificationLevel, formatNotificationSummary } from './notificationSender.js';
 import { ReportService } from '../tasks/reportService.js';
 import { TaskEventHub } from '../tasks/taskEvents.js';
 import { TaskQueue, type TaskRecord } from '../tasks/taskQueue.js';
@@ -645,8 +645,57 @@ describe('notification sender', () => {
     const { gateway, requests } = fakeGateway();
     await sender(email, chat, { attempts: 1 }, gateway).notify(task);
 
-    const item = requests[0].items[0] as { title: string; body: string };
+    const item = requests[0].items[0] as { title: string; body: string; level?: string };
     expect(item.title).toBe(`【评审】demo-repo ${task.node}（2 缺陷）`);
     expect(item.body).toBe('发现 2 个缺陷（高危 1、低危 1）：未校验令牌过期时间');
+    expect(item.level).toBe('error');
+  });
+
+  it('derives structured notification level and renders {{level}} placeholder', async () => {
+    expect(deriveNotificationLevel('failed', [], 0)).toBe('error');
+    expect(deriveNotificationLevel('succeeded', [], 0)).toBe('success');
+    expect(deriveNotificationLevel('succeeded', [{ severity: 'medium' }, { severity: 'low' }], 2)).toBe('warning');
+    expect(deriveNotificationLevel('succeeded', [{ severity: 'high' }], 1)).toBe('error');
+    expect(deriveNotificationLevel('succeeded', [{ severity: 'critical' }], 1)).toBe('error');
+    expect(deriveNotificationLevel('succeeded', [], 2)).toBe('warning');
+    expect(deriveNotificationLevel('queued', [], 0)).toBe('info');
+
+    const repoId = addRepo();
+    const okTask = addTask(repoId, 'succeeded');
+    const warnTask = addTask(repoId, 'succeeded');
+    const failTask = addTask(repoId, 'failed', '模型超时');
+
+    const warnReport = db.prepare(
+      `INSERT INTO report (task_id, summary, issue_count, raw_path, parsed_ok)
+       VALUES (?, '轻微风格问题', 1, '/tmp/warn.json', 1)`
+    ).run(warnTask.id);
+    db.prepare(
+      `INSERT INTO report_issue (report_id, file, severity, description) VALUES (?, 'src/a.ts', 'medium', '建议提取常量')`
+    ).run(Number(warnReport.lastInsertRowid));
+
+    channels.create({
+      type: 'gateway',
+      name: 'gw-level',
+      apiUrl: 'http://gw.example.com/api/send-batch',
+      template: '[{{level}}] {{repo}} {{node}}\n{{summary}}',
+      enabled: true,
+    });
+
+    const { email } = fakeEmail();
+    const { chat } = fakeChat();
+    const { gateway, requests } = fakeGateway();
+    const s = sender(email, chat, { attempts: 1 }, gateway);
+
+    await s.notify(okTask);
+    await s.notify(warnTask);
+    await s.notify(failTask);
+
+    const emitted = requests.map((r) => r.items[0] as { title: string; level?: string });
+    expect(emitted[0].level).toBe('success');
+    expect(emitted[0].title).toBe(`[success] demo-repo ${okTask.node}`);
+    expect(emitted[1].level).toBe('warning');
+    expect(emitted[1].title).toBe(`[warning] demo-repo ${warnTask.node}`);
+    expect(emitted[2].level).toBe('error');
+    expect(emitted[2].title).toBe(`[error] demo-repo ${failTask.node}`);
   });
 });

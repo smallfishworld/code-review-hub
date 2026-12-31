@@ -11,7 +11,7 @@ import { ChannelError, type ChannelService, type ChannelDto } from './channelSer
 import type { EmailChannel } from './emailChannel.js';
 import type { ChatChannel } from './chatChannel.js';
 import type { GatewayChannel } from './gatewayChannel.js';
-import { matchesTrigger, type NotificationContext } from './types.js';
+import { matchesTrigger, type NotificationContext, type NotificationLevel } from './types.js';
 import { statusLabel, formatCommitDate } from './render.js';
 import type { BaseUrlSource } from '../settings/settingsService.js';
 
@@ -146,6 +146,24 @@ export function repoDisplayName(name: string): string {
   const last = trimmed.split(/[\\/]/).pop() ?? trimmed;
   const base = last.replace(/\.git$/i, '');
   return base || trimmed || name;
+}
+
+export function deriveNotificationLevel(
+  taskStatus: string,
+  issues: readonly Pick<StoredIssue, 'severity'>[],
+  issueCount: number
+): NotificationLevel {
+  if (taskStatus === 'failed') return 'error';
+  if (taskStatus === 'succeeded') {
+    const total = issues.length > 0 ? issues.length : issueCount;
+    if (total <= 0) return 'success';
+    const hasSevere = issues.some((i) => {
+      const s = (i.severity ?? '').trim().toLowerCase();
+      return s === 'critical' || s === 'high';
+    });
+    return hasSevere ? 'error' : 'warning';
+  }
+  return 'info';
 }
 
 export class NotificationSender {
@@ -341,6 +359,7 @@ export class NotificationSender {
       commit_message: req.reason || '申请开通平台账号',
       commit_date: formatCommitDate(new Date().toISOString()),
       status: '待审批',
+      level: 'info',
       summary: `新用户 ${req.displayName}（${req.username}）申请注册账号${req.reason ? `，理由：${req.reason}` : ''}`,
       issue_count: '0',
       report_url: approvalUrl,
@@ -385,6 +404,7 @@ export class NotificationSender {
         commit_message: task.commitMessage ?? '',
         commit_date: task.commitDate ? formatCommitDate(task.commitDate) : '',
         status: statusLabel(task.status),
+        level: 'error',
         summary: `【管理员排查】上库人：${commitAuthor}；${reason}`,
         issue_count: '0',
         // Link admins directly to the console task detail page to inspect logs.
@@ -406,6 +426,7 @@ export class NotificationSender {
       commit_message: task.commitMessage ?? '',
       commit_date: task.commitDate ? formatCommitDate(task.commitDate) : '',
       status: statusLabel(task.status),
+      level: deriveNotificationLevel(task.status, issues, issueCount),
       summary,
       issue_count: String(issueCount),
       // Prefer the share link: recipients get a read-only report page that
