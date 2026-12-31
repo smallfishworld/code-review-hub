@@ -21,6 +21,7 @@ import { TableWindow } from '../components/TableWindow';
 import { useFlash } from '../components/Toast';
 import { AuthorStackedBarChart, DonutChart, TrendChart, exportAuthorChartPng } from '../components/dashboard/Charts';
 import { MultiSelect } from '../components/dashboard/MultiSelect';
+import { VerdictMenu } from '../components/dashboard/VerdictMenu';
 import { NodeSelect } from '../components/dashboard/NodeSelect';
 import { useI18n } from '../i18n';
 import { useTheme } from '../theme';
@@ -189,6 +190,8 @@ export function DashboardPage() {
 
   // Overview-specific state
   const [refreshInterval, setRefreshInterval] = useState<RefreshInterval>('30');
+  const [showRanking, setShowRanking] = useState(false);
+  const [moreFilters, setMoreFilters] = useState(false);
   const [rankTab, setRankTab] = useState<RankTab>('repo');
   const [isFullscreen, setIsFullscreen] = useState(false);
 
@@ -379,6 +382,7 @@ export function DashboardPage() {
     setPage(0);
   };
 
+  const extraCount = [engines, severities, categories, verdicts].filter(values => values.length).length;
   const activeFilterCount =
     (timePreset !== '30' ? 1 : 0) +
     (repoIds.length > 0 ? 1 : 0) +
@@ -585,11 +589,22 @@ export function DashboardPage() {
     color: CATEGORY_COLORS[idx % CATEGORY_COLORS.length],
   }));
 
+  const resultTabs = (
+    <div className="dash-view-tabs" role="group" aria-label="查看结果">
+      {([['缺陷列表', false], ['风险排行', true]] as const).map(([label, ranking]) => (
+        <button key={label} type="button" aria-pressed={showRanking === ranking}
+          className={`dash-view-tab ${showRanking === ranking ? 'active' : ''}`}
+          onClick={() => setShowRanking(ranking)}>{label}</button>
+      ))}
+    </div>
+  );
+
   const renderIssueTable = (inModal = false) => {
     const items = issueList?.items ?? [];
     return (
       <>
         <div className="dash-table-toolbar">
+          {!inModal && view === 'overview' && resultTabs}
           <input
             type="search"
             className="dash-search-input"
@@ -640,7 +655,8 @@ export function DashboardPage() {
                   <th className="col-file">文件 / 行号</th>
                   <th className="col-sev">等级 / 类型</th>
                   <th className="col-desc">问题描述</th>
-                  <th className="col-ops">状态 / 操作</th>
+                  <th className="col-status">状态</th>
+                  <th className="col-ops">操作</th>
                 </tr>
               </thead>
               <tbody>
@@ -709,64 +725,27 @@ export function DashboardPage() {
                           </div>
                         )}
                       </td>
+                      <td className="col-status">
+                        <span className={`tag dash-verdict-${item.verdict}`}>{VERDICT_LABELS[item.verdict]}</span>
+                      </td>
                       <td className="col-ops">
-                        <div className="dash-ops-stack">
-                          <span className={`tag dash-verdict-${item.verdict}`}>
-                            {VERDICT_LABELS[item.verdict]}
-                          </span>
-                          <div className="dash-ops-links">
-                            <Link to={`/tasks/${item.taskId}`} className="link-inline small">
-                              查看报告
-                            </Link>
-                            {canFeedback && item.verdict === 'pending' && (
-                              <>
-                                <button
-                                  type="button"
-                                  className="link small"
-                                  disabled={busyIssueId === item.id}
-                                  onClick={() => void submitFeedback(item, 'fixed')}
-                                >
-                                  已修复
-                                </button>
-                                <button
-                                  type="button"
-                                  className="link small"
-                                  disabled={busyIssueId === item.id}
-                                  onClick={() => {
-                                    setReasonNote('');
-                                    setSaveAsPitfall(false);
-                                    setFeedbackErr('');
-                                    setReasonTarget({ item, verdict: 'false_positive' });
-                                  }}
-                                >
-                                  误报
-                                </button>
-                                <button
-                                  type="button"
-                                  className="link small"
-                                  disabled={busyIssueId === item.id}
-                                  onClick={() => {
-                                    setReasonNote('');
-                                    setSaveAsPitfall(false);
-                                    setFeedbackErr('');
-                                    setReasonTarget({ item, verdict: 'wont_fix' });
-                                  }}
-                                >
-                                  不修复
-                                </button>
-                              </>
-                            )}
-                            {canFeedback && item.verdict !== 'pending' && (
-                              <button
-                                type="button"
-                                className="link small"
-                                disabled={busyIssueId === item.id}
-                                onClick={() => void revokeFeedback(item)}
-                              >
-                                撤销标记
-                              </button>
-                            )}
-                          </div>
+                        <div className="dash-ops-links">
+                          <Link to={`/tasks/${item.taskId}`} className="link-inline small">查看报告</Link>
+                          {canFeedback && (item.verdict === 'pending' ? (
+                            <VerdictMenu disabled={busyIssueId === item.id} onSelect={verdict => {
+                              if (verdict === 'fixed') {
+                                void submitFeedback(item, verdict);
+                                return;
+                              }
+                              setReasonNote('');
+                              setSaveAsPitfall(false);
+                              setFeedbackErr('');
+                              setReasonTarget({ item, verdict });
+                            }} />
+                          ) : (
+                            <button type="button" className="secondary small" disabled={busyIssueId === item.id}
+                              onClick={() => void revokeFeedback(item)}>撤销标记</button>
+                          ))}
                         </div>
                       </td>
                     </tr>
@@ -851,7 +830,8 @@ export function DashboardPage() {
       {/* Live status strip for overview */}
       {view === 'overview' && live && (
         <section className="card dash-live-strip" aria-label="实时运行状态">
-          <div className="dash-live-badge">
+          <h3>评审动态</h3>
+          <div className="dash-live-badge small">
             <span className={`dash-pulse ${refreshInterval === '0' ? 'paused' : ''}`} />
             <strong>{refreshInterval === '0' ? '已暂停' : '实时监测中'}</strong>
             <span className="small muted">
@@ -859,13 +839,13 @@ export function DashboardPage() {
             </span>
           </div>
           <div className="dash-live-metrics">
+            <span>今日评审完成 <strong>{live.todayCompleted}</strong></span>
             <span>运行中 <strong>{live.runningTasks}</strong></span>
             <span>排队中 <strong>{live.queuedTasks}</strong></span>
-            <span>今日完成 <strong>{live.todayCompleted}</strong></span>
             <span className={live.recentFailures24h > 0 ? 'dash-text-danger' : ''}>
-              近24h失败 <strong>{live.recentFailures24h}</strong>
+              近 24 小时失败 <strong>{live.recentFailures24h}</strong>
             </span>
-            <span>活跃仓库 <strong>{live.activeRepos}/{live.totalRepos}</strong></span>
+            <span>启用仓库 <strong>{live.activeRepos}<small> / {live.totalRepos}</small></strong></span>
             <span>监控规则 <strong>{live.activeMonitors}</strong></span>
           </div>
           {live.runningItems.length > 0 && (
@@ -908,10 +888,10 @@ export function DashboardPage() {
       )}
 
       {/* Multi-dimensional filter bar */}
-      <section className="card dash-filter-card" aria-label="多维筛选">
+      <section className={view === 'overview' ? 'dash-filter-card dash-overview-filter' : 'card dash-filter-card'} aria-label="多维筛选">
         <div className="dash-filter-row">
           <div className="dash-time-group">
-            <span className="dash-ms-label">提交时间</span>
+            {view === 'overview' ? <h3>缺陷概览</h3> : <span className="dash-ms-label">提交时间</span>}
             <div className="dash-time-pills">
               {([
                 ['7', '近7天'],
@@ -991,6 +971,7 @@ export function DashboardPage() {
         <div className="dash-filter-row">
           <MultiSelect
             label="代码仓库"
+            placeholder={view === 'overview' ? '代码仓库' : undefined}
             searchable
             options={(options?.repos ?? []).map((r) => ({
               value: String(r.id),
@@ -1006,6 +987,7 @@ export function DashboardPage() {
           {view !== 'mine' && (
             <MultiSelect
               label="提交人员"
+              placeholder={view === 'overview' ? '提交人员' : undefined}
               searchable
               options={(options?.authors ?? []).map((a) => ({ value: a, label: a }))}
               selected={authors}
@@ -1015,64 +997,81 @@ export function DashboardPage() {
               }}
             />
           )}
-          <MultiSelect
-            label="评审引擎"
-            options={(options?.engines ?? []).map((e) => ({ value: e, label: e }))}
-            selected={engines}
-            onChange={(next) => {
-              setEngines(next);
-              setPage(0);
-            }}
-          />
-          <MultiSelect
-            label="缺陷等级"
-            options={SEVERITY_OPTIONS.map((o) => ({ value: o.value, label: o.label }))}
-            selected={severities}
-            onChange={(next) => {
-              setSeverities(next);
-              setPage(0);
-            }}
-          />
-          <MultiSelect
-            label="缺陷类型"
-            options={(options?.categories ?? []).map((c) => ({
-              value: c,
-              label: CATEGORY_LABELS[c] ?? c,
-            }))}
-            selected={categories}
-            onChange={(next) => {
-              setCategories(next);
-              setPage(0);
-            }}
-          />
-          {view !== 'mine' && (
+          {view === 'overview' && (
+            <button type="button" className="secondary small" aria-expanded={moreFilters}
+              onClick={() => setMoreFilters(!moreFilters)}>
+              更多筛选{extraCount > 0 && ` (${extraCount})`} {moreFilters ? '▴' : '▾'}
+            </button>
+          )}
+          {view === 'overview' && activeFilterCount > 0 && (
+            <button type="button" className="link small" onClick={resetFilters}>重置筛选</button>
+          )}
+        </div>
+        {(view !== 'overview' || moreFilters) && (
+          <div className="dash-filter-row dash-extra-filters">
             <MultiSelect
-              label="处理状态"
-              options={VERDICT_OPTIONS.map((o) => ({ value: o.value, label: o.label }))}
-              selected={verdicts}
+              label="评审引擎"
+              placeholder={view === 'overview' ? '评审引擎' : undefined}
+              options={(options?.engines ?? []).map((e) => ({ value: e, label: e }))}
+              selected={engines}
               onChange={(next) => {
-                setVerdicts(next as DefectVerdict[]);
+                setEngines(next);
                 setPage(0);
               }}
             />
-          )}
-          {activeFilterCount > 0 && (
-            <button type="button" className="link small dash-reset-btn" onClick={resetFilters}>
-              重置筛选 ({activeFilterCount})
-            </button>
-          )}
-        </div>
+            <MultiSelect
+              label="缺陷等级"
+              placeholder={view === 'overview' ? '缺陷等级' : undefined}
+              options={SEVERITY_OPTIONS.map((o) => ({ value: o.value, label: o.label }))}
+              selected={severities}
+              onChange={(next) => {
+                setSeverities(next);
+                setPage(0);
+              }}
+            />
+            <MultiSelect
+              label="缺陷类型"
+              placeholder={view === 'overview' ? '缺陷类型' : undefined}
+              options={(options?.categories ?? []).map((c) => ({
+                value: c,
+                label: CATEGORY_LABELS[c] ?? c,
+              }))}
+              selected={categories}
+              onChange={(next) => {
+                setCategories(next);
+                setPage(0);
+              }}
+            />
+            {view !== 'mine' && (
+              <MultiSelect
+                label="处理状态"
+                placeholder={view === 'overview' ? '处理状态' : undefined}
+                options={VERDICT_OPTIONS.map((o) => ({ value: o.value, label: o.label }))}
+                selected={verdicts}
+                onChange={(next) => {
+                  setVerdicts(next as DefectVerdict[]);
+                  setPage(0);
+                }}
+              />
+            )}
+            {view !== 'overview' && activeFilterCount > 0 && (
+              <button type="button" className="link small dash-reset-btn" onClick={resetFilters}>
+                重置筛选 ({activeFilterCount})
+              </button>
+            )}
+          </div>
+        )}
 
         {view === 'repo' && (overview?.nodeFilterInfo?.warning || issueList?.nodeFilterInfo?.warning) && (
           <div className="alert warn dash-node-warn" role="status">
             {overview?.nodeFilterInfo?.warning ?? issueList?.nodeFilterInfo?.warning}
           </div>
         )}
-        <div className="small muted">
+        {(view !== 'overview' || moreFilters) && <div className="small muted">
           {view === 'repo'
             ? '时间口径：按代码提交时间统计（无提交时间的历史任务回退至任务创建时间）。上库节点支持关键字搜索已评审节点（SVN 版本号 / Git SHA / 提交人 / 日志），建议先选单仓。'
             : '时间口径：按代码提交时间统计（无提交时间的历史任务回退至任务创建时间）。'}
-        </div>
+        </div>}
       </section>
 
       {error && (
@@ -1086,15 +1085,16 @@ export function DashboardPage() {
         <div className="card dash-kpi">
           <span className="dash-kpi-label">缺陷总数</span>
           <strong className="dash-kpi-value">{kpi?.totalIssues ?? 0}</strong>
-          <span className="small muted">
-            去重指纹 {kpi?.uniqueFingerprints ?? 0} · 任务 {kpi?.totalTasks ?? 0}
-          </span>
+          <div className="small muted dash-kpi-meta">
+            <span>去重指纹 {kpi?.uniqueFingerprints ?? 0}</span>
+            <span>任务 {kpi?.totalTasks ?? 0}</span>
+          </div>
         </div>
         <div className="card dash-kpi">
           <span className="dash-kpi-label">待处理</span>
           <strong className="dash-kpi-value dash-text-danger">{kpi?.pendingCount ?? 0}</strong>
           <span className="small muted">
-            严重 {kpi?.criticalCount ?? 0} / 高危 {kpi?.highCount ?? 0}
+            全部 · 严重 {kpi?.criticalCount ?? 0} / 高危 {kpi?.highCount ?? 0}
           </span>
         </div>
         <div className="card dash-kpi">
@@ -1124,11 +1124,11 @@ export function DashboardPage() {
       {/* OVERVIEW VIEW */}
       {view === 'overview' && (
         <>
-          <div className="dash-donut-grid">
+          <div className="dash-plots">
+            <TrendChart title="缺陷检出与处理趋势" rows={overview?.trend ?? []} />
             <DonutChart
               title="严重等级分布"
-              subtitle="点击扇区可联动筛选"
-              size={132}
+              size="var(--ring-size)"
               slices={severitySlices}
               activeKeys={severities}
               onSliceClick={(key) => {
@@ -1138,8 +1138,7 @@ export function DashboardPage() {
             />
             <DonutChart
               title="处理状态分布"
-              subtitle="点击扇区可联动筛选"
-              size={132}
+              size="var(--ring-size)"
               slices={verdictSlices}
               activeKeys={verdicts}
               onSliceClick={(key) => {
@@ -1149,8 +1148,7 @@ export function DashboardPage() {
             />
             <DonutChart
               title="缺陷类型分布"
-              subtitle="点击扇区可联动筛选"
-              size={132}
+              size="var(--ring-size)"
               slices={categorySlices}
               activeKeys={categories}
               onSliceClick={(key) => {
@@ -1160,166 +1158,161 @@ export function DashboardPage() {
             />
           </div>
 
-          <TrendChart
-            title="缺陷检出与处理趋势"
-            subtitle="按代码提交日期聚合（检出 / 已修复 / 误报）"
-            rows={overview?.trend ?? []}
-          />
-
-          <section className="card">
-            <div className="dash-card-head">
-              <div>
-                <h3>多维汇总排行</h3>
-                <p className="small muted">按待处理与缺陷总数排序，快速识别风险焦点</p>
+          {showRanking && (
+            <section className="card dash-results">
+              <div className="dash-card-head">
+                <div>
+                  {resultTabs}
+                  <p className="small muted">按待处理与缺陷总数排序，快速识别风险焦点</p>
+                </div>
+                <div className="dash-time-pills">
+                  <button
+                    type="button"
+                    className={`dash-pill ${rankTab === 'repo' ? 'active' : ''}`}
+                    onClick={() => setRankTab('repo')}
+                  >
+                    按仓库 ({overview?.byRepo.length ?? 0})
+                  </button>
+                  <button
+                    type="button"
+                    className={`dash-pill ${rankTab === 'author' ? 'active' : ''}`}
+                    onClick={() => setRankTab('author')}
+                  >
+                    按人员 ({overview?.byAuthor.length ?? 0})
+                  </button>
+                  <button
+                    type="button"
+                    className={`dash-pill ${rankTab === 'engine' ? 'active' : ''}`}
+                    onClick={() => setRankTab('engine')}
+                  >
+                    按引擎 ({overview?.byEngine.length ?? 0})
+                  </button>
+                </div>
               </div>
-              <div className="dash-time-pills">
-                <button
-                  type="button"
-                  className={`dash-pill ${rankTab === 'repo' ? 'active' : ''}`}
-                  onClick={() => setRankTab('repo')}
-                >
-                  按仓库 ({overview?.byRepo.length ?? 0})
-                </button>
-                <button
-                  type="button"
-                  className={`dash-pill ${rankTab === 'author' ? 'active' : ''}`}
-                  onClick={() => setRankTab('author')}
-                >
-                  按人员 ({overview?.byAuthor.length ?? 0})
-                </button>
-                <button
-                  type="button"
-                  className={`dash-pill ${rankTab === 'engine' ? 'active' : ''}`}
-                  onClick={() => setRankTab('engine')}
-                >
-                  按引擎 ({overview?.byEngine.length ?? 0})
-                </button>
-              </div>
-            </div>
-            <TableWindow label="汇总排行">
-              {rankTab === 'repo' && (
-                <table className="table">
-                  <thead>
-                    <tr>
-                      <th>仓库</th>
-                      <th>类型</th>
-                      <th>任务数</th>
-                      <th>缺陷总数</th>
-                      <th>待处理</th>
-                      <th>已修复</th>
-                      <th>误报</th>
-                      <th>不修复</th>
-                      <th>修复率</th>
-                      <th>误报率</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {(overview?.byRepo ?? []).map((row: DashboardRepoRow) => (
-                      <tr key={row.repoId}>
-                        <td>
-                          <button
-                            type="button"
-                            className="link"
-                            onClick={() => {
-                              setRepoIds([String(row.repoId)]);
-                              setView('repo');
-                              setPage(0);
-                            }}
-                          >
-                            {row.repoName}
-                          </button>
-                        </td>
-                        <td><span className="tag">{row.repoType.toUpperCase()}</span></td>
-                        <td>{row.tasks}</td>
-                        <td><strong>{row.issues}</strong></td>
-                        <td className={row.pending > 0 ? 'dash-text-danger' : ''}>{row.pending}</td>
-                        <td className="dash-text-ok">{row.fixed}</td>
-                        <td className="dash-text-warn">{row.falsePositive}</td>
-                        <td>{row.wontFix}</td>
-                        <td>{row.fixRate}%</td>
-                        <td>{row.falsePositiveRate}%</td>
+              <TableWindow label="汇总排行">
+                {rankTab === 'repo' && (
+                  <table className="table">
+                    <thead>
+                      <tr>
+                        <th>仓库</th>
+                        <th>类型</th>
+                        <th>任务数</th>
+                        <th>缺陷总数</th>
+                        <th>待处理</th>
+                        <th>已修复</th>
+                        <th>误报</th>
+                        <th>不修复</th>
+                        <th>修复率</th>
+                        <th>误报率</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
-              )}
-              {rankTab === 'author' && (
-                <table className="table">
-                  <thead>
-                    <tr>
-                      <th>提交人</th>
-                      <th>任务数</th>
-                      <th>缺陷总数</th>
-                      <th>待处理</th>
-                      <th>已修复</th>
-                      <th>误报</th>
-                      <th>不修复</th>
-                      <th>严重/高危</th>
-                      <th>修复率</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {(overview?.byAuthor ?? []).map((row: DashboardAuthorRow) => (
-                      <tr key={row.author}>
-                        <td>
-                          <button
-                            type="button"
-                            className="link"
-                            onClick={() => {
-                              setAuthors([row.author]);
-                              setPage(0);
-                            }}
-                          >
-                            {row.author}
-                          </button>
-                        </td>
-                        <td>{row.tasks}</td>
-                        <td><strong>{row.issues}</strong></td>
-                        <td className={row.pending > 0 ? 'dash-text-danger' : ''}>{row.pending}</td>
-                        <td className="dash-text-ok">{row.fixed}</td>
-                        <td className="dash-text-warn">{row.falsePositive}</td>
-                        <td>{row.wontFix}</td>
-                        <td>{row.critical + row.high}</td>
-                        <td>{row.fixRate}%</td>
+                    </thead>
+                    <tbody>
+                      {(overview?.byRepo ?? []).map((row: DashboardRepoRow) => (
+                        <tr key={row.repoId}>
+                          <td>
+                            <button
+                              type="button"
+                              className="link"
+                              onClick={() => {
+                                setRepoIds([String(row.repoId)]);
+                                switchView('repo');
+                              }}
+                            >
+                              {row.repoName}
+                            </button>
+                          </td>
+                          <td><span className="tag">{row.repoType.toUpperCase()}</span></td>
+                          <td>{row.tasks}</td>
+                          <td><strong>{row.issues}</strong></td>
+                          <td className={row.pending > 0 ? 'dash-text-danger' : ''}>{row.pending}</td>
+                          <td className="dash-text-ok">{row.fixed}</td>
+                          <td className="dash-text-warn">{row.falsePositive}</td>
+                          <td>{row.wontFix}</td>
+                          <td>{row.fixRate}%</td>
+                          <td>{row.falsePositiveRate}%</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                )}
+                {rankTab === 'author' && (
+                  <table className="table">
+                    <thead>
+                      <tr>
+                        <th>提交人</th>
+                        <th>任务数</th>
+                        <th>缺陷总数</th>
+                        <th>待处理</th>
+                        <th>已修复</th>
+                        <th>误报</th>
+                        <th>不修复</th>
+                        <th>严重/高危</th>
+                        <th>修复率</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
-              )}
-              {rankTab === 'engine' && (
-                <table className="table">
-                  <thead>
-                    <tr>
-                      <th>评审引擎</th>
-                      <th>任务数</th>
-                      <th>缺陷总数</th>
-                      <th>待处理</th>
-                      <th>已修复</th>
-                      <th>误报</th>
-                      <th>不修复</th>
-                      <th>修复率</th>
-                      <th>误报率</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {(overview?.byEngine ?? []).map((row: DashboardEngineRow) => (
-                      <tr key={row.engine}>
-                        <td><strong>{row.engine}</strong></td>
-                        <td>{row.tasks}</td>
-                        <td><strong>{row.issues}</strong></td>
-                        <td className={row.pending > 0 ? 'dash-text-danger' : ''}>{row.pending}</td>
-                        <td className="dash-text-ok">{row.fixed}</td>
-                        <td className="dash-text-warn">{row.falsePositive}</td>
-                        <td>{row.wontFix}</td>
-                        <td>{row.fixRate}%</td>
-                        <td>{row.falsePositiveRate}%</td>
+                    </thead>
+                    <tbody>
+                      {(overview?.byAuthor ?? []).map((row: DashboardAuthorRow) => (
+                        <tr key={row.author}>
+                          <td>
+                            <button
+                              type="button"
+                              className="link"
+                              onClick={() => {
+                                setAuthors([row.author]);
+                                setPage(0);
+                              }}
+                            >
+                              {row.author}
+                            </button>
+                          </td>
+                          <td>{row.tasks}</td>
+                          <td><strong>{row.issues}</strong></td>
+                          <td className={row.pending > 0 ? 'dash-text-danger' : ''}>{row.pending}</td>
+                          <td className="dash-text-ok">{row.fixed}</td>
+                          <td className="dash-text-warn">{row.falsePositive}</td>
+                          <td>{row.wontFix}</td>
+                          <td>{row.critical + row.high}</td>
+                          <td>{row.fixRate}%</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                )}
+                {rankTab === 'engine' && (
+                  <table className="table">
+                    <thead>
+                      <tr>
+                        <th>评审引擎</th>
+                        <th>任务数</th>
+                        <th>缺陷总数</th>
+                        <th>待处理</th>
+                        <th>已修复</th>
+                        <th>误报</th>
+                        <th>不修复</th>
+                        <th>修复率</th>
+                        <th>误报率</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
-              )}
-            </TableWindow>
-          </section>
+                    </thead>
+                    <tbody>
+                      {(overview?.byEngine ?? []).map((row: DashboardEngineRow) => (
+                        <tr key={row.engine}>
+                          <td><strong>{row.engine}</strong></td>
+                          <td>{row.tasks}</td>
+                          <td><strong>{row.issues}</strong></td>
+                          <td className={row.pending > 0 ? 'dash-text-danger' : ''}>{row.pending}</td>
+                          <td className="dash-text-ok">{row.fixed}</td>
+                          <td className="dash-text-warn">{row.falsePositive}</td>
+                          <td>{row.wontFix}</td>
+                          <td>{row.fixRate}%</td>
+                          <td>{row.falsePositiveRate}%</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                )}
+              </TableWindow>
+            </section>
+          )}
         </>
       )}
 
@@ -1393,42 +1386,45 @@ export function DashboardPage() {
         </>
       )}
 
-      {/* ISSUE LIST SECTION (all 3 views) */}
-      <section className="card">
-        <div className="dash-card-head">
-          <div>
-            <h3>{view === 'mine' ? '个人缺陷工作台' : '缺陷明细列表'}</h3>
-            <p className="small muted">
-              支持按缺陷编号（如 CRH-12）、文件路径、描述或逻辑指纹检索；点击编号可快速复制
-            </p>
-          </div>
-          {view === 'mine' && (
-            <div className="dash-time-pills">
-              {([
-                ['pending', `待处理 (${kpi?.pendingCount ?? 0})`],
-                ['all', `全部 (${kpi?.totalIssues ?? 0})`],
-                ['fixed', `已修复 (${kpi?.fixedCount ?? 0})`],
-                ['false_positive', `误报 (${kpi?.falsePositiveCount ?? 0})`],
-                ['wont_fix', `不修复 (${kpi?.wontFixCount ?? 0})`],
-              ] as const).map(([tab, label]) => (
-                <button
-                  key={tab}
-                  type="button"
-                  className={`dash-pill ${mineVerdictTab === tab ? 'active' : ''}`}
-                  onClick={() => {
-                    setMineVerdictTab(tab);
-                    setVerdicts(tab === 'all' ? [] : [tab]);
-                    setPage(0);
-                  }}
-                >
-                  {label}
-                </button>
-              ))}
+      {view === 'overview' ? (
+        !showRanking && <section className="card dash-results">{renderIssueTable(false)}</section>
+      ) : (
+        <section className="card">
+          <div className="dash-card-head">
+            <div>
+              <h3>{view === 'mine' ? '个人缺陷工作台' : '缺陷明细列表'}</h3>
+              <p className="small muted">
+                支持按缺陷编号（如 CRH-12）、文件路径、描述或逻辑指纹检索；点击编号可快速复制
+              </p>
             </div>
-          )}
-        </div>
-        {renderIssueTable(false)}
-      </section>
+            {view === 'mine' && (
+              <div className="dash-time-pills">
+                {([
+                  ['pending', `待处理 (${kpi?.pendingCount ?? 0})`],
+                  ['all', `全部 (${kpi?.totalIssues ?? 0})`],
+                  ['fixed', `已修复 (${kpi?.fixedCount ?? 0})`],
+                  ['false_positive', `误报 (${kpi?.falsePositiveCount ?? 0})`],
+                  ['wont_fix', `不修复 (${kpi?.wontFixCount ?? 0})`],
+                ] as const).map(([tab, label]) => (
+                  <button
+                    key={tab}
+                    type="button"
+                    className={`dash-pill ${mineVerdictTab === tab ? 'active' : ''}`}
+                    onClick={() => {
+                      setMineVerdictTab(tab);
+                      setVerdicts(tab === 'all' ? [] : [tab]);
+                      setPage(0);
+                    }}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+          {renderIssueTable(false)}
+        </section>
+      )}
 
       {/* Wide table modal */}
       <dialog

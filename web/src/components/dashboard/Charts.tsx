@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { DashboardAuthorRow, DashboardTrendRow } from '../../api/client';
 
 export interface DonutSlice {
@@ -14,7 +14,7 @@ interface DonutChartProps {
   slices: DonutSlice[];
   activeKeys?: string[];
   onSliceClick?: (key: string) => void;
-  size?: number;
+  size?: number | string;
   emptyText?: string;
 }
 
@@ -55,10 +55,11 @@ export function DonutChart({
   const nonZero = useMemo(() => slices.filter((s) => s.value > 0), [slices]);
   const activeSet = useMemo(() => new Set(activeKeys), [activeKeys]);
 
-  const cx = size / 2;
-  const cy = size / 2;
-  const outerR = size * 0.44;
-  const innerR = size * 0.28;
+  const diameter = typeof size === 'number' ? size : 112;
+  const cx = diameter / 2;
+  const cy = diameter / 2;
+  const outerR = diameter * 0.44;
+  const innerR = diameter * 0.28;
 
   const segments = useMemo(() => {
     if (total === 0) return [];
@@ -96,10 +97,10 @@ export function DonutChart({
         <div className="dash-donut-body">
           <div className="dash-donut-svg-wrap" style={{ width: size, height: size }}>
             <svg
-              width={size}
-              height={size}
-              viewBox={`0 0 ${size} ${size}`}
-              style={{ width: `${size}px`, height: `${size}px`, display: 'block', flexShrink: 0 }}
+              width="100%"
+              height="100%"
+              viewBox={`0 0 ${diameter} ${diameter}`}
+              style={{ display: 'block' }}
               role="img"
               aria-label={title}
             >
@@ -206,9 +207,19 @@ export function TrendChart({
   emptyText = '所选时间范围内暂无缺陷记录',
 }: TrendChartProps) {
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
-  const width = 760;
-  const height = 230;
-  const pad = { top: 20, right: 20, bottom: 34, left: 42 };
+  const hasRows = rows.length > 0;
+  const wrap = useRef<HTMLDivElement>(null);
+  const [{ width, height }, setSize] = useState({ width: 760, height: 230 });
+  useEffect(() => {
+    if (!wrap.current) return;
+    const observer = new ResizeObserver(([entry]) => {
+      const { width, height } = entry.contentRect;
+      if (width && height) setSize({ width, height });
+    });
+    observer.observe(wrap.current);
+    return () => observer.disconnect();
+  }, [hasRows]);
+  const pad = { top: 12, right: 22, bottom: 26, left: 36 };
   const plotW = width - pad.left - pad.right;
   const plotH = height - pad.top - pad.bottom;
 
@@ -224,19 +235,12 @@ export function TrendChart({
   const polyline = (getter: (r: DashboardTrendRow) => number) =>
     rows.map((r, i) => `${xOf(i).toFixed(1)},${yOf(getter(r)).toFixed(1)}`).join(' ');
 
-  const areaPath = useMemo(() => {
-    if (rows.length === 0) return '';
-    const linePts = rows.map((r, i) => `${xOf(i).toFixed(1)},${yOf(r.total).toFixed(1)}`);
-    return [
-      `M ${xOf(0).toFixed(1)} ${(pad.top + plotH).toFixed(1)}`,
-      ...linePts.map((p) => `L ${p}`),
-      `L ${xOf(rows.length - 1).toFixed(1)} ${(pad.top + plotH).toFixed(1)}`,
-      'Z',
-    ].join(' ');
-  }, [rows, maxVal]);
+  const totals = polyline(r => r.total);
+  const areaPoints = `${xOf(0)},${yOf(0)} ${totals} ${xOf(rows.length - 1)},${yOf(0)}`;
 
   const yTicks = [0, Math.round(maxVal / 2), maxVal];
-  const stepX = Math.max(1, Math.ceil(rows.length / 8));
+  const stepX = Math.max(1, Math.ceil((rows.length - 1) / Math.max(1, Math.floor(plotW / 58))));
+  const hitWidth = rows.length > 1 ? plotW / (rows.length - 1) : plotW;
   const hovered = hoverIdx !== null ? rows[hoverIdx] : null;
 
   return (
@@ -255,7 +259,7 @@ export function TrendChart({
       {rows.length === 0 ? (
         <div className="dash-chart-empty">{emptyText}</div>
       ) : (
-        <div className="dash-trend-wrap">
+        <div className="dash-trend-wrap" ref={wrap}>
           <svg
             viewBox={`0 0 ${width} ${height}`}
             className="dash-trend-svg"
@@ -288,14 +292,14 @@ export function TrendChart({
                 </g>
               );
             })}
-            <path d={areaPath} fill="#38bdf8" fillOpacity="0.14" />
+            <polygon points={areaPoints} fill="#38bdf8" fillOpacity="0.14" />
             <polyline
               fill="none"
               stroke="#38bdf8"
               strokeWidth="2.4"
               strokeLinejoin="round"
               strokeLinecap="round"
-              points={polyline((r) => r.total)}
+              points={totals}
             />
             <polyline
               fill="none"
@@ -316,7 +320,7 @@ export function TrendChart({
             />
             {rows.map((row, idx) => {
               const x = xOf(idx);
-              const showLabel = idx % stepX === 0 || idx === rows.length - 1;
+              const showLabel = idx === rows.length - 1 || (idx % stepX === 0 && xOf(rows.length - 1) - x >= 45);
               return (
                 <g key={row.date}>
                   {hoverIdx === idx && (
@@ -336,9 +340,9 @@ export function TrendChart({
                     fill="#38bdf8"
                   />
                   <rect
-                    x={x - Math.max(12, plotW / Math.max(rows.length * 2, 2))}
+                    x={x - hitWidth / 2}
                     y={pad.top}
-                    width={Math.max(24, plotW / Math.max(rows.length, 1))}
+                    width={hitWidth}
                     height={plotH}
                     fill="transparent"
                     onMouseEnter={() => setHoverIdx(idx)}
