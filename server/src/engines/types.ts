@@ -93,6 +93,26 @@ export interface EngineRawResult extends FailureHints {
   error?: string;
 }
 
+export type VerifyStatus = 'kept' | 'downgraded' | 'rejected' | 'restored' | 'error';
+
+export interface VerifyStats {
+  enabled: boolean;
+  mode: 'auto' | 'context' | 'agent';
+  providerLabel: string | null;
+  inputCount: number;
+  keptCount: number;
+  downgradedCount: number;
+  rejectedCount: number;
+  deepCheckedCount: number;
+  rewrittenCount: number;
+  elapsedMs: number;
+  inputTokens?: number;
+  outputTokens?: number;
+  toolCalls?: number;
+  skippedReason?: string;
+  error?: string;
+}
+
 /**
  * Normalized issue — the unified report model every engine maps to
  * (start line required when known, end line optional).
@@ -105,6 +125,10 @@ export interface NormalizedIssue {
   category?: string;
   description: string;
   suggestion?: string;
+  verifyStatus?: VerifyStatus;
+  verifyReason?: string;
+  verifyConfidence?: number;
+  originalSeverity?: string;
 }
 
 export interface NormalizedReport {

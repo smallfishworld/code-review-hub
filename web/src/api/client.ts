@@ -75,6 +75,41 @@ export const api = {
 
 // --- domain types ----------------------------------------------------------
 
+export type RepoVerifyOverride = 'off' | 'auto' | 'context' | 'agent' | null;
+
+export type VerifyStatus = 'kept' | 'downgraded' | 'rejected' | 'restored' | 'error';
+
+export interface VerifyStats {
+  enabled: boolean;
+  mode: 'auto' | 'context' | 'agent';
+  providerLabel: string | null;
+  inputCount: number;
+  keptCount: number;
+  downgradedCount: number;
+  rejectedCount: number;
+  deepCheckedCount: number;
+  rewrittenCount: number;
+  elapsedMs: number;
+  inputTokens?: number;
+  outputTokens?: number;
+  toolCalls?: number;
+  skippedReason?: string;
+  error?: string;
+}
+
+export interface VerifierConfig {
+  enabled: boolean;
+  mode: 'auto' | 'context' | 'agent';
+  providerId: number | null;
+  allowDowngrade: boolean;
+  allowRewrite: boolean;
+  minRejectConfidence: number;
+  highRiskRejectConfidence: number;
+  contextTimeoutSec: number;
+  agentTimeoutSec: number;
+  maxAgentTurns: number;
+}
+
 export interface Repo {
   id: number;
   type: 'svn' | 'git';
@@ -85,6 +120,7 @@ export interface Repo {
   reviewConcurrency: number;
   preReviewCommand?: string;
   postReviewCommand?: string;
+  verifyOverride?: RepoVerifyOverride;
   /** Ordered model pool; empty = inherit the global default provider. */
   providerIds: number[];
   providerLabels: string[];
@@ -160,6 +196,10 @@ export interface ReportIssue {
   suggestion?: string | null;
   suppressed?: boolean;
   suppressedBy?: number | null;
+  verifyStatus?: VerifyStatus | null;
+  verifyReason?: string | null;
+  verifyConfidence?: number | null;
+  originalSeverity?: string | null;
   feedback?: {
     verdict: ReviewVerdict;
     note: string | null;
@@ -177,10 +217,12 @@ export interface ReportDetail {
     rawPath: string;
     parsedOk: boolean;
     engine?: string | null;
+    verifyStats?: VerifyStats | null;
     createdAt: string;
   };
   issues: ReportIssue[];
   suppressedIssues?: ReportIssue[];
+  rejectedIssues?: ReportIssue[];
   raw?: string;
 }
 
@@ -744,6 +786,10 @@ export interface DashboardOverview {
     fixRate: number;
     falsePositiveRate: number;
     resolutionRate: number;
+    verifyRejectedCount: number;
+    verifyDowngradedCount: number;
+    verifyRestoredCount: number;
+    verifyInterceptRate: number;
   };
   bySeverity: DashboardBreakdownRow[];
   byCategory: DashboardBreakdownRow[];

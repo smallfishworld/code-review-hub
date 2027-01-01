@@ -1088,6 +1088,9 @@ export function DashboardPage() {
           <div className="small muted dash-kpi-meta">
             <span>去重指纹 {kpi?.uniqueFingerprints ?? 0}</span>
             <span>任务 {kpi?.totalTasks ?? 0}</span>
+            {(kpi?.verifyRejectedCount ?? 0) > 0 && (
+              <span>二次核对拦截 {kpi?.verifyRejectedCount}（{kpi?.verifyInterceptRate}%）</span>
+            )}
           </div>
         </div>
         <div className="card dash-kpi">

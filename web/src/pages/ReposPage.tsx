@@ -1,7 +1,7 @@
 import { TableWindow } from '../components/TableWindow';
 import { useEffect, useId, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { api, type Engine, type Provider, type Repo } from '../api/client';
+import { api, type Engine, type Provider, type Repo, type RepoVerifyOverride } from '../api/client';
 import { errorText, useApi, usePageTitle } from '../api/hooks';
 import { usePermission } from '../auth/AuthContext';
 import { useConfirm } from '../components/ConfirmDialog';
@@ -21,6 +21,7 @@ interface FormState {
   engineId: number | null;
   preReviewCommand: string;
   postReviewCommand: string;
+  verifyOverride: RepoVerifyOverride;
   enabled: boolean;
 }
 
@@ -38,6 +39,7 @@ const emptyForm: FormState = {
   engineId: null,
   preReviewCommand: '',
   postReviewCommand: '',
+  verifyOverride: null,
   enabled: true,
 };
 
@@ -83,6 +85,7 @@ export function ReposPage() {
     preReviewCommandHint: useId(),
     postReviewCommand: useId(),
     postReviewCommandHint: useId(),
+    verifyOverride: useId(),
     enabled: useId(),
     hint: useId(),
     error: useId(),
@@ -115,6 +118,7 @@ export function ReposPage() {
       engineId: repo.engineId ?? null,
       preReviewCommand: repo.preReviewCommand ?? '',
       postReviewCommand: repo.postReviewCommand ?? '',
+      verifyOverride: repo.verifyOverride ?? null,
       enabled: repo.enabled,
     });
     setFormError(null);
@@ -137,6 +141,7 @@ export function ReposPage() {
       engineId: form.engineId,
       preReviewCommand: form.preReviewCommand.trim() || null,
       postReviewCommand: form.postReviewCommand.trim() || null,
+      verifyOverride: form.verifyOverride,
       enabled: form.enabled,
     };
     try {
@@ -438,6 +443,25 @@ export function ReposPage() {
               <span className="muted small" id={ids.postReviewCommandHint}>
                 {t('repos.form.postReviewCommandHint')}
               </span>
+            </label>
+            <label htmlFor={ids.verifyOverride}>
+              二次核对策略
+              <select
+                id={ids.verifyOverride}
+                value={form.verifyOverride ?? ''}
+                onChange={(e) =>
+                  setForm({
+                    ...form,
+                    verifyOverride: (e.target.value || null) as RepoVerifyOverride,
+                  })
+                }
+              >
+                <option value="">继承全局配置</option>
+                <option value="off">关闭二次核对</option>
+                <option value="auto">智能分级（Auto）</option>
+                <option value="context">快速上下文（Context）</option>
+                <option value="agent">全量深度查证（Agent）</option>
+              </select>
             </label>
             <label className="checkbox" htmlFor={ids.enabled}>
               <input

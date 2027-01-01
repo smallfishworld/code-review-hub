@@ -583,7 +583,7 @@ function ShareReportView({ token }: { token: string }) {
                         <th className="col-meta">行</th>
                         <th className="col-meta">严重度</th>
                         <th className="col-meta">类型</th>
-                        <th>说明</th>
+                        <th className="col-desc">说明</th>
                         <th className="actions-cell">处理</th>
                       </tr>
                     </thead>

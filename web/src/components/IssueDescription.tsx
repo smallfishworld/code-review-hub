@@ -25,11 +25,12 @@ const HEADLINE_SENTENCE_MAX = 80;
 
 /**
  * Match section markers either across multiple lines or inline separated by `；`/`;`.
- * - Bracketed forms (`【问题】`, `[原因]`) may appear at line start or after `；`/`;`/whitespace.
+ * - Full-width Chinese bracket forms (`【问题】`, `【原因】`) may appear anywhere, including compact single-line outputs without separators.
+ * - ASCII bracket forms (`[原因]`) require line start, `；`/`;`, or whitespace.
  * - Plain-word forms (`问题：`, `Problem:`) require line start or `；`/`;` to avoid false matches in prose.
  */
 const SECTION_MARKER_RE =
-  /(?:(?:^|[\n；;]\s*|\s+)(?:【(问题|原因|影响|触发|建议|修复|改法)】|\[(问题|原因|影响|触发|建议|修复|改法)\])|(?:^|[\n；;]\s*)(?:(问题|原因|影响|触发|建议|修复|改法)\s*[：:]|(Problem|Cause|Fix)\s*[:：]))\s*/gi;
+  /(?:【(问题|原因|影响|触发|建议|修复|改法)】|(?:^|[\n；;]\s*|\s+)\[(问题|原因|影响|触发|建议|修复|改法)\]|(?:^|[\n；;]\s*)(?:(问题|原因|影响|触发|建议|修复|改法)\s*[：:]|(Problem|Cause|Fix)\s*[:：]))\s*/gi;
 
 function parseStructuredSections(raw: string): IssueSection[] | null {
   const matches = [...raw.matchAll(SECTION_MARKER_RE)];

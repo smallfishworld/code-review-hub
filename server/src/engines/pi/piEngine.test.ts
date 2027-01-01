@@ -47,6 +47,10 @@ const key = 'pi-local-test-secret';
 beforeEach(async () => {
   dir = mkdtempSync(join(tmpdir(), 'crh-pi-engine-'));
   db = openDatabase({ dataDir: dir });
+  // Disable post-review secondary verifier in engine-level tests asserting exact Pi HTTP request counts.
+  db.prepare(
+    "INSERT INTO setting (key, value) VALUES ('review_verifier_config', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value"
+  ).run(JSON.stringify({ enabled: false }));
   const credentials = new CredentialService(db, new SecretStore(join(dir, 'keys')));
   bootstrapEngines(db);
   app = Fastify();

@@ -18,6 +18,8 @@ import { assembleReviewContext } from '../memory/assembler.js';
 import { recordMemoryInjection } from '../memory/inject.js';
 import { runArchivalScan } from '../memory/evolve.js';
 import { runReviewHookCommand } from './reviewHook.js';
+import { matchSuppressions } from '../memory/suppressFilter.js';
+import { verifyReviewIssues } from './verifier/reviewVerifier.js';
 
 /**
  * The TaskQueue executor backed by the pluggable engine pipeline:
@@ -229,12 +231,48 @@ export class EngineExecutor {
       if (result.exitCode !== 0) return result;
       try {
         const normalized = engine.normalize(readFileSync(reportPath, 'utf8'));
+        const supMatches = matchSuppressions(
+          this.db,
+          task.repoId,
+          normalized.issues.map((i) => ({
+            file: i.file,
+            line: i.startLine,
+            category: i.category,
+            description: i.description,
+          }))
+        );
+        const suppressedIndices = new Set<number>();
+        supMatches.forEach((memId, idx) => {
+          if (memId !== null && memId !== undefined) suppressedIndices.add(idx);
+        });
+        const verified = await verifyReviewIssues({
+          db: this.db,
+          credentials: this.credentials,
+          task,
+          auth,
+          workspacePath: changes.workspacePath,
+          requirementText,
+          report: normalized,
+          suppressedIndices,
+          signal,
+          logs: this.opts.logs,
+        });
         const rawPath = join(reportsDir, `${task.id}.json`);
         renameSync(reportPath, rawPath);
         reviewStatus = 'succeeded';
         finalRawPath = rawPath;
-        return { exitCode: 0, report: { rawPath, engineName: engine.name, ...normalized, piStats: result.piStats } };
+        return {
+          exitCode: 0,
+          report: {
+            rawPath,
+            engineName: engine.name,
+            ...verified.report,
+            piStats: result.piStats,
+            verifyStats: verified.stats,
+          },
+        };
       } catch (err) {
+        if (signal.aborted) throw err;
         const reason = err instanceof Error ? err.message : String(err);
         return { exitCode: -1, error: `评审报告无效: ${reason}` };
       }

@@ -1,18 +1,25 @@
 import type { FastifyInstance } from 'fastify';
 import type Database from 'better-sqlite3';
 import { SettingsError, SettingsService } from './settingsService.js';
+import {
+  getVerifierConfig,
+  saveVerifierConfig,
+  VerifierConfigError,
+  type VerifierConfig,
+} from '../engines/verifier/verifierConfig.js';
 
 /**
- * Admin settings API. All paths live under /api/admin and are therefore
- * gated to `user:manage` by the existing ROUTE_RULES wildcard
- * (auth/permissions.ts) — no permission-table entry needed here.
+ * Admin settings API. Paths under /api/admin are gated to `user:manage` by the
+ * ROUTE_RULES wildcard; verifier settings use explicit rules in permissions.ts.
  */
 export function buildSettingsRoutes(db: Database.Database, settings: SettingsService) {
   const handle = (
     err: unknown,
     reply: { code(n: number): { send(b: unknown): unknown } }
   ): unknown => {
-    if (err instanceof SettingsError) return reply.code(err.statusCode).send({ message: err.message });
+    if (err instanceof SettingsError || err instanceof VerifierConfigError) {
+      return reply.code(err.statusCode).send({ message: err.message });
+    }
     throw err;
   };
 
@@ -30,6 +37,16 @@ export function buildSettingsRoutes(db: Database.Database, settings: SettingsSer
     });
 
     app.get('/api/admin/settings/network', async () => settings.networkInfo());
+
+    app.get('/api/settings/verifier', async () => getVerifierConfig(db));
+
+    app.put('/api/settings/verifier', async (req, reply) => {
+      try {
+        return saveVerifierConfig(db, (req.body ?? {}) as Partial<VerifierConfig>);
+      } catch (err) {
+        return handle(err, reply);
+      }
+    });
   };
 
   return { register };

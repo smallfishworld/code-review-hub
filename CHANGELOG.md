@@ -5,6 +5,26 @@ When preparing a new release, add a `## [X.Y.Z] - YYYY-MM-DD` section with `### 
 
 ---
 
+## [0.4.2] - 2027-01-01
+
+### English
+
+- **Post-Review LLM Verifier (Enabled by Default Across All Engines)**: Added a unified post-review LLM verification pipeline (`server/src/engines/verifier/`) that runs after engine normalization and memory suppression across all engines (`ocr`, `pi`, etc.). Defaults to **`auto`** mode (fast `context` pass over all candidates, then auto-escalating high-risk/uncertain issues to read-only `agent` verification with `read_file`/`search_code`/`list_files`/`get_file_diff`); also supports manual `context` and `agent` modes.
+- **Independent Verifier Config, Fail-Open & Soft-Filtering Audit**: Added global verifier settings (`GET/PUT /api/settings/verifier` in `/settings`) with optional dedicated LLM Provider (`providerId`), risk-tiered confidence thresholds, severity downgrade (`original_severity` preserved), on-demand concise 3-part description rewrite, reasoning-model compatibility (`reasoning_effort: 'none'` forwarding when `reasoning === 'none'` and `<think>...</think>` stripping), and strict Fail-Open preservation on LLM errors/timeouts. Added per-repository override (`repo.verify_override`: inherit / `off` / `auto` / `context` / `agent`), manual re-verification (`POST /api/tasks/:id/reverify`), collapsible rejected-issue audit list with one-click restore (`POST /api/tasks/:id/issues/:issueId/restore`), and dashboard interception KPI metrics.
+- **Database Migration v26**: Added `report_issue.{verify_status, verify_reason, verify_confidence, original_severity}`, `report.verify_stats`, `repo.verify_override`, and index `idx_issue_verify_status`, verified with rollback/upgrade compatibility tests including real v24 → v26 copy migration.
+- **Report Table Polish & Compact 3-Part Description Parsing**: Rebalanced `.report-table` column widths on `/tasks/:id` and `/share/:token` (`min-inline-size: 340px` for descriptions, tighter padding and file column width), rendered structured `<IssueDescription>` inside the rejected-issues audit section, and updated `IssueDescription` to split compact single-line `【问题】...【原因】...【建议】...` outputs without separators.
+- **Included Since v0.4.1**: Forwarded structured notification levels to push gateways and improved responsive dashboard overview layout with grouped verdict actions.
+
+### 简体中文
+
+- **评审后 LLM 二次核对（全引擎默认开启）**：新增统一核对流水线（`server/src/engines/verifier/`），在引擎归一化与项目记忆抑制后自动执行，默认 **`auto` 智能分级模式**（先通过 `context` 快速核对全量候选缺陷，再将高危/存疑项自动升级至只读 `agent` 深度查证，配备 `read_file`/`search_code`/`list_files`/`get_file_diff` 四个只读工具），同时支持手动切换 `context` 与 `agent` 模式。
+- **独立模型配置、Fail-Open 兜底与软过滤审计**：新增全局配置接口与页面（`GET/PUT /api/settings/verifier`、`/settings`），支持指定独立核对 LLM Provider（`providerId`）、风险分层置信度阈值、严重度降级（保留 `original_severity`）、超长/非三段式描述按需精简改写，并兼容推理模型（`reasoning === 'none'` 时透传 `reasoning_effort: 'none'`、解析前剥离 `<think>...</think>` 块），核对异常/超时严格 Fail-Open 保留原始结果。支持仓库级策略覆盖（`repo.verify_override`：继承 / 关闭 / `auto` / `context` / `agent`）、手动 `重新二次核对`（`POST /api/tasks/:id/reverify`）、报告页可折叠误报拦截审计区与一键 **`恢复为有效缺陷`**（`POST /api/tasks/:id/issues/:issueId/restore`），以及看板拦截数/拦截率 KPI。
+- **数据库迁移 v26**：新增 `report_issue.{verify_status, verify_reason, verify_confidence, original_severity}`、`report.verify_stats`、`repo.verify_override` 及索引 `idx_issue_verify_status`，并通过回滚/升级兼容测试及真实数据库副本 v24 → v26 迁移校验。
+- **报告表列宽优化与紧凑三段式解析**：优化 `/tasks/:id` 与 `/share/:token` 的 `.report-table` 列宽（描述列保证 `min-inline-size: 340px`，收窄文件列并精简内边距）；误报拦截审计区改用结构化 `<IssueDescription>` 渲染，并增强 `IssueDescription` 支持无换行、无分隔符的紧凑单行 `【问题】...【原因】...【建议】...` 拆分。
+- **v0.4.1 以来已合入变更**：向推送网关透传结构化通知级别，优化质量看板响应式总览布局与分组反馈操作。
+
+---
+
 ## [0.4.1] - 2026-12-30
 
 ### English

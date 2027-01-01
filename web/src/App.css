@@ -1204,15 +1204,21 @@
   }
 
   /* Review report table carries multi-line descriptions and code blocks. */
+  .report-table th,
+  .report-table td {
+    padding: 10px 8px;
+  }
+
   .report-table td {
     vertical-align: top;
   }
 
   .report-table th.col-file,
   .report-table td.col-file {
-    inline-size: 22%;
-    min-inline-size: 160px;
-    max-inline-size: 360px;
+    inline-size: 17%;
+    min-inline-size: 130px;
+    max-inline-size: 230px;
+    font-size: 12.5px;
     overflow-wrap: anywhere;
   }
 
@@ -1222,8 +1228,29 @@
     white-space: nowrap;
   }
 
+  .report-table th.col-desc,
   .report-table td.col-desc {
-    line-height: 1.65;
+    min-inline-size: 340px;
+    width: auto;
+    line-height: 1.55;
+  }
+
+  .report-table .issue-desc {
+    gap: 4px;
+  }
+
+  .report-table .issue-headline {
+    font-size: 13.5px;
+    line-height: 1.45;
+  }
+
+  .report-table .issue-detail-row {
+    font-size: 13px;
+    line-height: 1.5;
+  }
+
+  .report-table td.actions-cell .row-actions {
+    gap: 6px 10px;
   }
 
   .issue-desc {
@@ -4364,5 +4391,75 @@
 
   .link-inline:hover {
     text-decoration: underline;
+  }
+
+  /* --------------------------------------------------- post-review verifier */
+  .verifier-checkbox-col {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 8px;
+  }
+
+  .verifier-summary-strip {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 14px;
+    padding: 8px 12px;
+    margin-block-end: 12px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    background: var(--surface-subtle);
+  }
+
+  .verifier-inline-meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 10px;
+    margin-block-start: 6px;
+  }
+
+  .verifier-rejected-details {
+    margin-block-start: 14px;
+  }
+
+  .verifier-rejected-list {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    list-style: none;
+    padding: 10px 12px;
+  }
+
+  .verifier-rejected-item {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding-block-end: 10px;
+    border-block-end: 1px solid var(--border);
+  }
+
+  .verifier-rejected-item:last-child {
+    padding-block-end: 0;
+    border-block-end: none;
+  }
+
+  .verifier-rejected-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .verifier-restore-btn {
+    margin-inline-start: auto;
+  }
+
+  .verifier-rejected-desc {
+    color: var(--text);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
   }
 }

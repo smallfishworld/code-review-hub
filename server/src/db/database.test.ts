@@ -156,9 +156,16 @@ describe('v21 engine migration', () => {
 describe('v25 dashboard migration compatibility', () => {
   it('upgrades a populated v24 database cleanly, backfills fingerprints, preserves rows, and stays idempotent', () => {
     db = openDatabase({ dataDir: dir });
-    // Roll back v25 to simulate an existing v24 production database.
+    // Roll back v25 and v26 to simulate an existing v24 production database.
     db.exec(`
-      DELETE FROM schema_migrations WHERE version = 25;
+      DELETE FROM schema_migrations WHERE version >= 25;
+      DROP INDEX IF EXISTS idx_issue_verify_status;
+      ALTER TABLE report_issue DROP COLUMN verify_status;
+      ALTER TABLE report_issue DROP COLUMN verify_reason;
+      ALTER TABLE report_issue DROP COLUMN verify_confidence;
+      ALTER TABLE report_issue DROP COLUMN original_severity;
+      ALTER TABLE report DROP COLUMN verify_stats;
+      ALTER TABLE repo DROP COLUMN verify_override;
       DROP INDEX IF EXISTS idx_issue_fingerprint;
       DROP INDEX IF EXISTS idx_task_author;
       DROP INDEX IF EXISTS idx_task_commit_date;
@@ -254,9 +261,9 @@ describe('v25 dashboard migration compatibility', () => {
     ).run(tSvn, issueNormal, devId);
     db.close();
 
-    // Reopen and run migration v25.
+    // Reopen and run migrations through latest schema version.
     db = openDatabase({ dataDir: dir });
-    expect(db.pragma('user_version', { simple: true })).toBe(25);
+    expect(db.pragma('user_version', { simple: true })).toBe(SCHEMA_VERSION);
     expect(db.pragma('foreign_keys', { simple: true })).toBe(1);
     expect(db.pragma('foreign_key_check')).toEqual([]);
 
@@ -310,6 +317,13 @@ describe('v25 dashboard migration compatibility', () => {
       DROP TABLE IF EXISTS memory_evolution_log;
       DROP TABLE IF EXISTS memory_wiki_fts;
       DROP TABLE IF EXISTS memory_wiki_page;
+      DROP INDEX IF EXISTS idx_issue_verify_status;
+      ALTER TABLE report_issue DROP COLUMN verify_status;
+      ALTER TABLE report_issue DROP COLUMN verify_reason;
+      ALTER TABLE report_issue DROP COLUMN verify_confidence;
+      ALTER TABLE report_issue DROP COLUMN original_severity;
+      ALTER TABLE report DROP COLUMN verify_stats;
+      ALTER TABLE repo DROP COLUMN verify_override;
       DROP INDEX IF EXISTS idx_issue_fingerprint;
       DROP INDEX IF EXISTS idx_task_author;
       DROP INDEX IF EXISTS idx_task_commit_date;
@@ -351,7 +365,7 @@ describe('v25 dashboard migration compatibility', () => {
     db.close();
 
     db = openDatabase({ dataDir: dir });
-    expect(db.pragma('user_version', { simple: true })).toBe(25);
+    expect(db.pragma('user_version', { simple: true })).toBe(SCHEMA_VERSION);
     expect(db.pragma('foreign_key_check')).toEqual([]);
     expect(db.prepare('SELECT fingerprint FROM report_issue WHERE id = 1').pluck().get()).toBe(
       issueFingerprint({ file: 'a.ts', line: 1, category: 'bug', description: 'desc' })
@@ -359,5 +373,74 @@ describe('v25 dashboard migration compatibility', () => {
     expect(db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='memory_wiki_page'").pluck().get()).toBe(
       'memory_wiki_page'
     );
+  });
+});
+
+describe('v26 post-review verifier migration compatibility', () => {
+  it('upgrades a populated v25 database cleanly, preserves rows, enforces verify_override CHECK, and stays idempotent', () => {
+    db = openDatabase({ dataDir: dir });
+    db.exec(`
+      DELETE FROM schema_migrations WHERE version = 26;
+      DROP INDEX IF EXISTS idx_issue_verify_status;
+      ALTER TABLE report_issue DROP COLUMN verify_status;
+      ALTER TABLE report_issue DROP COLUMN verify_reason;
+      ALTER TABLE report_issue DROP COLUMN verify_confidence;
+      ALTER TABLE report_issue DROP COLUMN original_severity;
+      ALTER TABLE report DROP COLUMN verify_stats;
+      ALTER TABLE repo DROP COLUMN verify_override;
+      PRAGMA user_version = 25;
+    `);
+
+    const repoId = Number(
+      db.prepare("INSERT INTO repo (type, name, url) VALUES ('git', 'v25-repo', 'https://host/v25.git')").run()
+        .lastInsertRowid
+    );
+    const taskId = Number(
+      db.prepare("INSERT INTO task (repo_id, node, trigger, status, author) VALUES (?, 'abc1234', 'auto', 'succeeded', 'dev')").run(repoId)
+        .lastInsertRowid
+    );
+    const reportId = Number(
+      db.prepare("INSERT INTO report (task_id, summary, issue_count, raw_path, parsed_ok, engine) VALUES (?, 's', 1, '/tmp/v25.json', 1, 'ocr')").run(taskId)
+        .lastInsertRowid
+    );
+    const issueId = Number(
+      db.prepare(
+        "INSERT INTO report_issue (report_id, file, line, severity, category, description, fingerprint) VALUES (?, 'a.ts', 10, 'high', 'bug', 'desc', '11223344')"
+      ).run(reportId).lastInsertRowid
+    );
+    db.close();
+
+    db = openDatabase({ dataDir: dir });
+    expect(db.pragma('user_version', { simple: true })).toBe(26);
+    expect(db.pragma('foreign_keys', { simple: true })).toBe(1);
+    expect(db.pragma('foreign_key_check')).toEqual([]);
+
+    const issue = db.prepare(
+      'SELECT fingerprint, verify_status, verify_reason, verify_confidence, original_severity FROM report_issue WHERE id = ?'
+    ).get(issueId);
+    expect(issue).toEqual({
+      fingerprint: '11223344',
+      verify_status: null,
+      verify_reason: null,
+      verify_confidence: null,
+      original_severity: null,
+    });
+    expect(db.prepare('SELECT verify_stats FROM report WHERE id = ?').pluck().get(reportId)).toBeNull();
+    expect(db.prepare('SELECT verify_override FROM repo WHERE id = ?').pluck().get(repoId)).toBeNull();
+
+    for (const v of [null, 'off', 'auto', 'context', 'agent']) {
+      db.prepare('UPDATE repo SET verify_override = ? WHERE id = ?').run(v, repoId);
+    }
+    expect(() => db.prepare("UPDATE repo SET verify_override = 'invalid' WHERE id = ?").run(repoId)).toThrow();
+
+    const indexes = (
+      db.prepare("SELECT name FROM sqlite_master WHERE type = 'index'").all() as { name: string }[]
+    ).map((r) => r.name);
+    expect(indexes).toContain('idx_issue_verify_status');
+
+    db.close();
+    db = openDatabase({ dataDir: dir });
+    expect(db.prepare('SELECT COUNT(*) FROM schema_migrations').pluck().get()).toBe(SCHEMA_VERSION);
+    expect(db.prepare('SELECT COUNT(*) FROM report_issue').pluck().get()).toBe(1);
   });
 });

@@ -158,6 +158,8 @@ const ROUTE_RULES: RouteRule[] = [
   { method: 'GET', pattern: /^\/api\/tasks\/[^/]+\/share$/, access: 'authenticated' },
   { method: 'POST', pattern: /^\/api\/tasks\/[^/]+\/cancel$/, access: 'review:trigger' },
   { method: 'POST', pattern: /^\/api\/tasks\/[^/]+\/retry$/, access: 'review:trigger' },
+  { method: 'POST', pattern: /^\/api\/tasks\/[^/]+\/reverify$/, access: 'review:trigger' },
+  { method: 'POST', pattern: /^\/api\/tasks\/[^/]+\/issues\/[^/]+\/restore$/, access: 'feedback:write' },
   { method: 'POST', pattern: /^\/api\/tasks\/[^/]+\/feedback$/, access: 'feedback:write' },
   { method: 'DELETE', pattern: /^\/api\/tasks\/[^/]+\/feedback\/[^/]+$/, access: 'feedback:write' },
   { method: 'POST', pattern: /^\/api\/tasks\/[^/]+\/share$/, access: 'feedback:write' },
@@ -238,6 +240,10 @@ const ROUTE_RULES: RouteRule[] = [
   { method: 'GET', pattern: /^\/api\/logs\/files$/, access: 'log:manage' },
   { method: 'GET', pattern: /^\/api\/logs\/files\/[^/]+$/, access: 'log:manage' },
   { method: 'POST', pattern: /^\/api\/logs\/level$/, access: 'log:manage' },
+
+  // --- Verifier settings ---
+  { method: 'GET', pattern: /^\/api\/settings\/verifier$/, access: 'authenticated' },
+  { method: 'PUT', pattern: /^\/api\/settings\/verifier$/, access: 'engine:edit' },
 
   // --- Admin (users, roles, registrations, audit logs) ---
   { method: '*', pattern: /^\/api\/admin(\/|$)/, access: 'user:manage' },

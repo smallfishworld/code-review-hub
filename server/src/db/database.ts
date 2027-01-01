@@ -5,7 +5,7 @@ import { issueFingerprint } from '../memory/suppressFilter.js';
 
 export type RepoType = 'svn' | 'git';
 
-export const SCHEMA_VERSION = 25;
+export const SCHEMA_VERSION = 26;
 
 /**
  * Ordered, append-only list of migrations. Each entry runs once, tracked in
@@ -856,6 +856,22 @@ const MIGRATIONS: {
         });
         if (fp) updateFp.run(fp, row.id);
       }
+    },
+  },
+  {
+    version: 26,
+    name: 'post-review-llm-verifier',
+    up: (db) => {
+      db.exec(`
+        ALTER TABLE report_issue ADD COLUMN verify_status TEXT;
+        ALTER TABLE report_issue ADD COLUMN verify_reason TEXT;
+        ALTER TABLE report_issue ADD COLUMN verify_confidence REAL;
+        ALTER TABLE report_issue ADD COLUMN original_severity TEXT;
+        ALTER TABLE report ADD COLUMN verify_stats TEXT;
+        ALTER TABLE repo ADD COLUMN verify_override TEXT
+          CHECK (verify_override IS NULL OR verify_override IN ('off','auto','context','agent'));
+        CREATE INDEX IF NOT EXISTS idx_issue_verify_status ON report_issue(verify_status);
+      `);
     },
   },
 ];

@@ -129,6 +129,10 @@ export interface DashboardOverview {
     fixRate: number;
     falsePositiveRate: number;
     resolutionRate: number;
+    verifyRejectedCount: number;
+    verifyDowngradedCount: number;
+    verifyRestoredCount: number;
+    verifyInterceptRate: number;
   };
   bySeverity: BreakdownRow[];
   byCategory: BreakdownRow[];
@@ -759,6 +763,28 @@ export class DashboardService {
       )
       .all(...built.issueParams) as TrendRow[];
 
+    const verifyRow = this.db
+      .prepare(
+        `SELECT
+           SUM(CASE WHEN ri.verify_status = 'rejected' THEN 1 ELSE 0 END) AS rejected_count,
+           SUM(CASE WHEN ri.verify_status = 'downgraded' THEN 1 ELSE 0 END) AS downgraded_count,
+           SUM(CASE WHEN ri.verify_status = 'restored' THEN 1 ELSE 0 END) AS restored_count
+         FROM report_issue ri
+         JOIN report rp ON rp.id = ri.report_id
+         JOIN task t ON t.id = rp.task_id
+         LEFT JOIN repo r ON r.id = t.repo_id
+         LEFT JOIN engine e ON e.id = t.engine_id
+         WHERE ri.suppressed = 0 AND ${built.taskWhere}`
+      )
+      .get(...built.taskParams) as {
+      rejected_count: number | null;
+      downgraded_count: number | null;
+      restored_count: number | null;
+    };
+    const verifyRejectedCount = Number(verifyRow.rejected_count ?? 0);
+    const verifyDowngradedCount = Number(verifyRow.downgraded_count ?? 0);
+    const verifyRestoredCount = Number(verifyRow.restored_count ?? 0);
+
     const filterOptions = this.loadFilterOptions();
 
     return {
@@ -779,6 +805,10 @@ export class DashboardService {
         fixRate: rate(fixedCount, totalIssues),
         falsePositiveRate: rate(fpCount, totalIssues),
         resolutionRate: rate(fixedCount + fpCount + wontFixCount, totalIssues),
+        verifyRejectedCount,
+        verifyDowngradedCount,
+        verifyRestoredCount,
+        verifyInterceptRate: rate(verifyRejectedCount, totalIssues + verifyRejectedCount),
       },
       bySeverity,
       byCategory,
@@ -1097,7 +1127,7 @@ export class DashboardService {
     const issueParams: unknown[] = [];
 
     if (!filter.includeSuppressed) {
-      issueConds.push('ri.suppressed = 0');
+      issueConds.push("ri.suppressed = 0 AND COALESCE(ri.verify_status, '') != 'rejected'");
     }
 
     if (filter.repoIds && filter.repoIds.length > 0) {

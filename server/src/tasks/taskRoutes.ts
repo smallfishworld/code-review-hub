@@ -4,6 +4,10 @@ import type { CredentialService } from '../crypto/credentialService.js';
 import type { TaskQueue } from './taskQueue.js';
 import { TriggerService, TriggerError } from './triggerService.js';
 import { ReportService } from './reportService.js';
+import { loadRepoAuth } from './ocrRunner.js';
+import { verifyReviewIssues } from '../engines/verifier/reviewVerifier.js';
+import { resolveEffectiveVerifierConfig } from '../engines/verifier/verifierConfig.js';
+import { findRepoWorkspace } from '../memory/wikiBootstrap.js';
 
 /**
  * Manual trigger + task query REST API.
@@ -113,6 +117,68 @@ export function buildTaskRoutes(
       } catch (err) {
         return handleError(err, reply);
       }
+    });
+
+    app.post('/api/tasks/:id/issues/:issueId/restore', async (req, reply) => {
+      const { id, issueId } = req.params as { id: string; issueId: string };
+      const taskId = Number(id);
+      const issueIdNum = Number(issueId);
+      if (!Number.isSafeInteger(taskId) || taskId <= 0 || !Number.isSafeInteger(issueIdNum) || issueIdNum <= 0) {
+        return reply.code(400).send({ message: 'taskId 和 issueId 必须是正整数' });
+      }
+      const restored = reports.restoreRejectedIssue(taskId, issueIdNum);
+      if (!restored) return reply.code(404).send({ message: '未找到可恢复的已拦截缺陷' });
+      return restored;
+    });
+
+    app.post('/api/tasks/:id/reverify', async (req, reply) => {
+      const { id } = req.params as { id: string };
+      const taskId = Number(id);
+      const task = queue.find(taskId);
+      if (!task) return reply.code(404).send({ message: '任务不存在' });
+      const detail = reports.detail(taskId);
+      if (!detail) return reply.code(404).send({ message: '该任务暂无报告' });
+      const allNonSuppressed = [...detail.issues, ...detail.rejectedIssues];
+      if (allNonSuppressed.length === 0) {
+        return reply.code(400).send({ message: '该报告没有可核对的缺陷' });
+      }
+      const baseCfg = resolveEffectiveVerifierConfig(db, task.repoId);
+      const auth = loadRepoAuth(db, credentials, task.repoId, task.sourceVersion);
+      const workspacePath = findRepoWorkspace(dataDir, task.repoId) ?? undefined;
+      const verified = await verifyReviewIssues({
+        db,
+        credentials,
+        task,
+        auth,
+        workspacePath,
+        report: {
+          summary: detail.report.summary ?? '',
+          issues: allNonSuppressed.map((i) => ({
+            file: i.file ?? undefined,
+            startLine: i.line ?? undefined,
+            endLine: i.endLine ?? undefined,
+            severity: i.originalSeverity ?? i.severity ?? undefined,
+            category: i.category ?? undefined,
+            description: i.description,
+            suggestion: i.suggestion ?? undefined,
+          })),
+        },
+        configOverride: { ...baseCfg, enabled: true },
+      });
+      const updates = allNonSuppressed.map((orig, idx) => {
+        const next = verified.report.issues[idx];
+        return {
+          id: orig.id,
+          severity: next.severity,
+          description: next.description,
+          verifyStatus: next.verifyStatus,
+          verifyReason: next.verifyReason,
+          verifyConfidence: next.verifyConfidence,
+          originalSeverity: next.originalSeverity,
+        };
+      });
+      const updatedReport = reports.applyVerificationUpdate(taskId, updates, verified.stats);
+      return { report: updatedReport, verifyStats: verified.stats };
     });
   };
 

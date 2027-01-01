@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { CredentialService } from '../crypto/credentialService.js';
 import { workspaceKey } from './sourceVersion.js';
 import { repoProviderPool, setRepoProviderPool } from '../providers/pool.js';
+import { normalizeRepoVerifyOverride, type RepoVerifyOverride } from '../engines/verifier/verifierConfig.js';
 import { svnInfo, svnLogPage, SvnError } from '../vcs/svn.js';
 import {
   ensureGitClone,
@@ -50,6 +51,8 @@ export interface RepoInput {
   preReviewCommand?: string | null;
   /** Optional shell command executed in the repo workspace after review. */
   postReviewCommand?: string | null;
+  /** Optional post-review LLM verifier override (null = inherit global). */
+  verifyOverride?: RepoVerifyOverride;
   /**
    * Model pool for this repo's reviews (ordered; first = primary). Omitted =
    * keep the stored pool on update; null or [] = clear it (inherit global).
@@ -71,6 +74,7 @@ export interface RepoRecord {
   reviewConcurrency: number;
   preReviewCommand?: string;
   postReviewCommand?: string;
+  verifyOverride: RepoVerifyOverride;
   /** Ordered model pool; empty = inherit the global default provider. */
   providerIds: number[];
   providerLabels: string[];
@@ -142,9 +146,9 @@ export class RepoService {
       .prepare(
         `INSERT INTO repo (
            type, name, url, username, credential_id, branch, enabled, engine_id,
-           review_concurrency, pre_review_command, post_review_command, init_status
+           review_concurrency, pre_review_command, post_review_command, verify_override, init_status
          )
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')`
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')`
       )
       .run(
         input.type,
@@ -157,7 +161,8 @@ export class RepoService {
         input.engineId ?? null,
         input.reviewConcurrency ?? 2,
         this.normalizeHookCommand(input.preReviewCommand),
-        this.normalizeHookCommand(input.postReviewCommand)
+        this.normalizeHookCommand(input.postReviewCommand),
+        this.safeVerifyOverride(input.verifyOverride)
       );
     const id = Number(info.lastInsertRowid);
     setRepoProviderPool(this.db, id, this.effectivePool(input));
@@ -211,12 +216,17 @@ export class RepoService {
         input.postReviewCommand === undefined
           ? (current.post_review_command as string | null)
           : this.normalizeHookCommand(input.postReviewCommand);
+      const verifyOverride =
+        input.verifyOverride === undefined
+          ? ((current.verify_override as RepoVerifyOverride) ?? null)
+          : this.safeVerifyOverride(input.verifyOverride);
 
       this.db.prepare(
         `UPDATE repo
          SET type = ?, name = ?, url = ?, username = ?, credential_id = ?,
              branch = ?, enabled = ?, engine_id = ?, source_version = ?,
              review_concurrency = ?, pre_review_command = ?, post_review_command = ?,
+             verify_override = ?,
              updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
          WHERE id = ?`
       ).run(
@@ -224,7 +234,7 @@ export class RepoService {
         branch, input.enabled === false ? 0 : 1,
         input.engineId === undefined ? current.engine_id : input.engineId, sourceVersion,
         input.reviewConcurrency ?? current.review_concurrency,
-        preReviewCommand, postReviewCommand, id
+        preReviewCommand, postReviewCommand, verifyOverride, id
       );
       if (pool !== undefined) setRepoProviderPool(this.db, id, pool);
       if (changed) {
@@ -482,6 +492,7 @@ export class RepoService {
       reviewConcurrency: row.review_concurrency as number,
       preReviewCommand: (row.pre_review_command as string | null) ?? undefined,
       postReviewCommand: (row.post_review_command as string | null) ?? undefined,
+      verifyOverride: (row.verify_override as RepoVerifyOverride) ?? null,
       providerIds: pool.map((entry) => entry.providerId),
       providerLabels: pool.map((entry) => entry.label),
       hasCredential: Boolean(row.credential_id),
@@ -515,6 +526,15 @@ export class RepoService {
     }
     this.validateHookCommand(input.preReviewCommand, '评审前执行命令');
     this.validateHookCommand(input.postReviewCommand, '评审后执行命令');
+    if (input.verifyOverride !== undefined) this.safeVerifyOverride(input.verifyOverride);
+  }
+
+  private safeVerifyOverride(value: unknown): RepoVerifyOverride {
+    try {
+      return normalizeRepoVerifyOverride(value);
+    } catch (err) {
+      throw new RepoServiceError(err instanceof Error ? err.message : String(err), 400);
+    }
   }
 
   private validateHookCommand(value: unknown, label: string): void {

@@ -6,6 +6,8 @@ import {
   type DepInfo,
   type DepRepairResult,
   type NetworkInfo,
+  type Provider,
+  type VerifierConfig,
 } from '../api/client';
 import { errorText, useApi, usePageTitle } from '../api/hooks';
 import { usePermission } from '../auth/AuthContext';
@@ -92,6 +94,8 @@ export function SettingsPage() {
       <InstallApp settings />
 
       {canManageUsers && <BaseUrlCard />}
+
+      <VerifierSettingsCard canEdit={canRepair} />
 
       <section className="card" aria-labelledby="deps-title">
         <div className="card-head">
@@ -388,6 +392,186 @@ function BaseUrlCard() {
             </div>
           )}
         </div>
+      )}
+    </section>
+  );
+}
+
+function VerifierSettingsCard({ canEdit }: { canEdit: boolean }) {
+  const flash = useFlash();
+  const cfg = useApi(() => api.get<VerifierConfig>('/api/settings/verifier'));
+  const providers = useApi(() => api.get<Provider[]>('/api/providers'));
+  const [form, setForm] = useState<VerifierConfig | null>(null);
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    if (cfg.data && !form) setForm(cfg.data);
+  }, [cfg.data, form]);
+
+  const ids = {
+    enabled: useId(),
+    mode: useId(),
+    provider: useId(),
+    downgrade: useId(),
+    rewrite: useId(),
+    minConf: useId(),
+    highConf: useId(),
+    turns: useId(),
+  };
+
+  const save = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!form) return;
+    setSaving(true);
+    try {
+      const saved = await api.put<VerifierConfig>('/api/settings/verifier', form);
+      cfg.setData(saved);
+      setForm(saved);
+      flash.ok('二次核对配置已保存');
+    } catch (err) {
+      flash.fail(errorText(err));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <section className="card" aria-labelledby="verifier-settings-title">
+      <div className="card-head">
+        <div>
+          <h2 id="verifier-settings-title">评审后 LLM 二次核对</h2>
+          <p className="muted small" style={{ margin: '4px 0 0' }}>
+            在全部评审引擎产出报告后自动执行二次证伪核对，过滤误报并支持一键恢复审计。
+          </p>
+        </div>
+        {cfg.data && (
+          <span className={`tag ${cfg.data.enabled ? 'ok' : ''}`}>
+            {cfg.data.enabled ? '默认已开启' : '已关闭'}
+          </span>
+        )}
+      </div>
+
+      {cfg.error && <div className="alert error" role="alert">{cfg.error}</div>}
+      {!form ? (
+        <p className="muted small">加载中…</p>
+      ) : (
+        <form className="form" onSubmit={save}>
+          <label className="checkbox" htmlFor={ids.enabled}>
+            <input
+              id={ids.enabled}
+              type="checkbox"
+              disabled={!canEdit}
+              checked={form.enabled}
+              onChange={(e) => setForm({ ...form, enabled: e.target.checked })}
+            />
+            启用评审后二次核对（默认对全部引擎生效，可在仓库管理中按仓库覆盖）
+          </label>
+          <div className="two-col">
+            <label htmlFor={ids.mode}>
+              核对模式
+              <select
+                id={ids.mode}
+                disabled={!canEdit}
+                value={form.mode}
+                onChange={(e) => setForm({ ...form, mode: e.target.value as VerifierConfig['mode'] })}
+              >
+                <option value="auto">智能分级（推荐：先快速筛选，高危/存疑升级深度查证）</option>
+                <option value="context">快速上下文（Diff + 前后源码窗口 + 记忆）</option>
+                <option value="agent">全量深度查证（只读工具跨文件追踪调用方）</option>
+              </select>
+            </label>
+            <label htmlFor={ids.provider}>
+              核对模型（Provider）
+              <select
+                id={ids.provider}
+                disabled={!canEdit}
+                value={form.providerId ?? ''}
+                onChange={(e) =>
+                  setForm({ ...form, providerId: e.target.value ? Number(e.target.value) : null })
+                }
+              >
+                <option value="">跟随当前任务模型</option>
+                {(providers.data ?? []).map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name} · {p.model}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+          <div className="two-col">
+            <label htmlFor={ids.minConf}>
+              普通缺陷驳回置信度阈值（0.50–0.99）
+              <input
+                id={ids.minConf}
+                type="number"
+                step="0.01"
+                min={0.5}
+                max={0.99}
+                disabled={!canEdit}
+                value={form.minRejectConfidence}
+                onChange={(e) => setForm({ ...form, minRejectConfidence: Number(e.target.value) })}
+              />
+            </label>
+            <label htmlFor={ids.highConf}>
+              严重/安全缺陷驳回阈值（0.50–0.99）
+              <input
+                id={ids.highConf}
+                type="number"
+                step="0.01"
+                min={0.5}
+                max={0.99}
+                disabled={!canEdit}
+                value={form.highRiskRejectConfidence}
+                onChange={(e) => setForm({ ...form, highRiskRejectConfidence: Number(e.target.value) })}
+              />
+            </label>
+          </div>
+          <div className="two-col">
+            <label htmlFor={ids.turns}>
+              深度查证最大轮数（3–24）
+              <input
+                id={ids.turns}
+                type="number"
+                step="1"
+                min={3}
+                max={24}
+                disabled={!canEdit}
+                value={form.maxAgentTurns}
+                onChange={(e) => setForm({ ...form, maxAgentTurns: Number(e.target.value) })}
+              />
+            </label>
+            <div className="verifier-checkbox-col">
+              <label className="checkbox" htmlFor={ids.downgrade}>
+                <input
+                  id={ids.downgrade}
+                  type="checkbox"
+                  disabled={!canEdit}
+                  checked={form.allowDowngrade}
+                  onChange={(e) => setForm({ ...form, allowDowngrade: e.target.checked })}
+                />
+                允许自动下调虚高的严重等级（保留原等级）
+              </label>
+              <label className="checkbox" htmlFor={ids.rewrite}>
+                <input
+                  id={ids.rewrite}
+                  type="checkbox"
+                  disabled={!canEdit}
+                  checked={form.allowRewrite}
+                  onChange={(e) => setForm({ ...form, allowRewrite: e.target.checked })}
+                />
+                按需将啰嗦描述精简为三段式
+              </label>
+            </div>
+          </div>
+          {canEdit && (
+            <div className="actions">
+              <button type="submit" className="primary small" disabled={saving}>
+                {saving ? '保存中…' : '保存核对配置'}
+              </button>
+            </div>
+          )}
+        </form>
       )}
     </section>
   );

@@ -464,6 +464,36 @@ function TaskDetail({ taskId }: { taskId: number }) {
     }
   };
 
+  const restoreRejected = async (issueId: number, defectId: string) => {
+    setBusy(true);
+    try {
+      await api.post(`/api/tasks/${taskId}/issues/${issueId}/restore`);
+      await report.reload();
+      flash.ok(`已恢复 ${defectId} 为有效缺陷`);
+    } catch (err) {
+      flash.fail(errorText(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const reverifyReport = async () => {
+    setBusy(true);
+    try {
+      const res = await api.post<{ verifyStats: { keptCount: number; downgradedCount: number; rejectedCount: number; error?: string } }>(
+        `/api/tasks/${taskId}/reverify`
+      );
+      await report.reload();
+      const s = res.verifyStats;
+      if (s.error) flash.fail(`二次核对失败（已保留原结果）：${s.error}`);
+      else flash.ok(`二次核对完成：保留 ${s.keptCount} · 降级 ${s.downgradedCount} · 拦截 ${s.rejectedCount}`);
+    } catch (err) {
+      flash.fail(errorText(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const item = task.data;
   const refresh = () =>
     Promise.all([task.reload(), report.reload(), mcpAudit.reload(), memoryAudit.reload()]);
@@ -635,10 +665,47 @@ function TaskDetail({ taskId }: { taskId: number }) {
         <section className="card" aria-labelledby="task-report-title">
           <div className="card-head">
             <h2 id="task-report-title">{t('tasks.detail.reportTitle')}</h2>
-            <span className="tag">
-              {t('tasks.detail.issueCount', { count: report.data.issues.length })}
-            </span>
+            <div className="actions">
+              <span className="tag">
+                {t('tasks.detail.issueCount', { count: report.data.issues.length })}
+              </span>
+              {canTrigger && (report.data.issues.length > 0 || (report.data.rejectedIssues?.length ?? 0) > 0) && (
+                <button
+                  type="button"
+                  className="secondary small"
+                  disabled={busy}
+                  onClick={() => void reverifyReport()}
+                >
+                  重新二次核对
+                </button>
+              )}
+            </div>
           </div>
+          {report.data.report.verifyStats && (
+            <div className="verifier-summary-strip small">
+              <span className={`tag ${report.data.report.verifyStats.error ? 'warn' : 'ok'}`}>
+                二次核对 · {report.data.report.verifyStats.mode}
+              </span>
+              {report.data.report.verifyStats.providerLabel && (
+                <span className="muted">模型：{report.data.report.verifyStats.providerLabel}</span>
+              )}
+              {report.data.report.verifyStats.skippedReason ? (
+                <span className="muted">已跳过（{report.data.report.verifyStats.skippedReason}）</span>
+              ) : report.data.report.verifyStats.error ? (
+                <span className="dash-text-warn">核对异常已保留原结果：{report.data.report.verifyStats.error}</span>
+              ) : (
+                <>
+                  <span>保留 <strong>{report.data.report.verifyStats.keptCount}</strong></span>
+                  <span>降级 <strong>{report.data.report.verifyStats.downgradedCount}</strong></span>
+                  <span>拦截误报 <strong>{report.data.report.verifyStats.rejectedCount}</strong></span>
+                  {report.data.report.verifyStats.deepCheckedCount > 0 && (
+                    <span>深度查证 <strong>{report.data.report.verifyStats.deepCheckedCount}</strong></span>
+                  )}
+                  <span className="muted">{Math.round(report.data.report.verifyStats.elapsedMs / 100) / 10}s</span>
+                </>
+              )}
+            </div>
+          )}
           <div className="report-summary prewrap">
             {report.data.report.summary ?? t('tasks.detail.noSummary')}
           </div>
@@ -668,7 +735,7 @@ function TaskDetail({ taskId }: { taskId: number }) {
                     <th scope="col" className="col-meta">
                       {t('tasks.detail.colCategory')}
                     </th>
-                    <th scope="col">{t('tasks.detail.colDescription')}</th>
+                    <th scope="col" className="col-desc">{t('tasks.detail.colDescription')}</th>
                     <th scope="col" className="actions-cell">
                       {t('tasks.detail.colFeedback')}
                     </th>
@@ -713,6 +780,21 @@ function TaskDetail({ taskId }: { taskId: number }) {
                       </td>
                       <td className="col-desc">
                         <IssueDescription text={issue.description} />
+                        {(issue.verifyStatus === 'downgraded' || issue.verifyStatus === 'restored' || issue.verifyReason) && (
+                          <div className="verifier-inline-meta small">
+                            {issue.verifyStatus === 'downgraded' && issue.originalSeverity && (
+                              <span className="tag category">
+                                已降级：{severityLabel(issue.originalSeverity)} → {severityLabel(issue.severity ?? '')}
+                              </span>
+                            )}
+                            {issue.verifyStatus === 'restored' && (
+                              <span className="tag ok">已人工恢复</span>
+                            )}
+                            {issue.verifyReason && (
+                              <span className="muted">核对依据：{issue.verifyReason}</span>
+                            )}
+                          </div>
+                        )}
                         {issue.suggestion && (
                           <details>
                             <summary>{t('tasks.detail.viewSuggestion')}</summary>
@@ -807,6 +889,50 @@ function TaskDetail({ taskId }: { taskId: number }) {
                 </tbody>
               </table>
             </TableWindow>
+          )}
+          {(report.data.rejectedIssues?.length ?? 0) > 0 && (
+            <details className="verifier-rejected-details">
+              <summary>
+                二次核对已拦截的疑似误报（{report.data.rejectedIssues!.length} 条）
+              </summary>
+              <ul className="audit-list verifier-rejected-list" tabIndex={0}>
+                {report.data.rejectedIssues!.map((i) => {
+                  const defectId = i.defectId ?? `CRH-${i.id}`;
+                  return (
+                    <li key={i.id} className="small verifier-rejected-item">
+                      <div className="verifier-rejected-head">
+                        <span className="defect-id-chip">{defectId}</span>
+                        <span className="mono">{i.file ?? '—'}{i.line ? `:${i.line}` : ''}</span>
+                        {i.severity && (
+                          <span className={`tag severity-${i.severity.toLowerCase()}`}>
+                            {severityLabel(i.severity)}
+                          </span>
+                        )}
+                        {i.verifyConfidence !== null && i.verifyConfidence !== undefined && (
+                          <span className="tag">置信度 {Math.round(i.verifyConfidence * 100)}%</span>
+                        )}
+                        {canFeedback && (
+                          <button
+                            type="button"
+                            className="link small verifier-restore-btn"
+                            disabled={busy}
+                            onClick={() => void restoreRejected(i.id, defectId)}
+                          >
+                            恢复为有效缺陷
+                          </button>
+                        )}
+                      </div>
+                      <div className="verifier-rejected-desc">
+                        <IssueDescription text={i.description} />
+                      </div>
+                      {i.verifyReason && (
+                        <div className="muted">拦截理由：{i.verifyReason}</div>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            </details>
           )}
           {(report.data.suppressedIssues?.length ?? 0) > 0 && (
             <details>

@@ -5,7 +5,7 @@ import { matchSuppressions, issueFingerprint } from '../memory/suppressFilter.js
 import type { FeedbackVerdict } from '../memory/feedback.js';
 import type { PiStats } from '../engines/pi/contracts.js';
 import { validatePiReport } from '../engines/pi/piTools.js';
-import type { NormalizedReport } from '../engines/types.js';
+import type { NormalizedReport, VerifyStats, VerifyStatus } from '../engines/types.js';
 import { formatDefectId } from './defectId.js';
 
 /**
@@ -30,6 +30,10 @@ export interface ReportComment {
   endLine?: number;
   severity?: string;
   category?: string;
+  verifyStatus?: VerifyStatus;
+  verifyReason?: string;
+  verifyConfidence?: number;
+  originalSeverity?: string;
 }
 
 export interface ParsedReport {
@@ -112,11 +116,13 @@ export interface StoredReport {
   parsedOk: boolean;
   /** Engine that produced the report (null = historical task). */
   engine: string | null;
+  verifyStats: VerifyStats | null;
   createdAt: string;
 }
 
 export interface CompletedReviewReport extends NormalizedReport {
   piStats?: PiStats;
+  verifyStats?: VerifyStats;
   rawPath: string;
   engineName: string;
 }
@@ -146,6 +152,19 @@ export interface StoredIssue {
   /** Deterministic suppression marker + the memory entry that matched. */
   suppressed: boolean;
   suppressedBy: number | null;
+  verifyStatus: VerifyStatus | null;
+  verifyReason: string | null;
+  verifyConfidence: number | null;
+  originalSeverity: string | null;
+}
+
+function parseVerifyStatsJson(raw: unknown): VerifyStats | null {
+  if (typeof raw !== 'string' || !raw.trim()) return null;
+  try {
+    return JSON.parse(raw) as VerifyStats;
+  } catch {
+    return null;
+  }
 }
 
 function rowToReport(row: Record<string, unknown>): StoredReport {
@@ -156,6 +175,7 @@ function rowToReport(row: Record<string, unknown>): StoredReport {
     rawPath: row.raw_path as string,
     parsedOk: row.parsed_ok === 1,
     engine: (row.engine as string | null) ?? null,
+    verifyStats: parseVerifyStatsJson(row.verify_stats),
     createdAt: row.created_at as string,
   };
 }
@@ -174,9 +194,23 @@ export class ReportService {
       endLine: issue.endLine,
       severity: issue.severity,
       category: issue.category,
+      verifyStatus: issue.verifyStatus,
+      verifyReason: issue.verifyReason,
+      verifyConfidence: issue.verifyConfidence,
+      originalSeverity: issue.originalSeverity,
     }));
-    this.upsert(taskId, report.rawPath, report.summary, comments.length, true, comments, report.engineName);
+    this.upsert(
+      taskId,
+      report.rawPath,
+      report.summary,
+      comments.length,
+      true,
+      comments,
+      report.engineName,
+      report.verifyStats ?? null
+    );
     this.updateSuppressedCount(taskId);
+    this.recomputeActiveIssueCount(taskId);
     return this.get(taskId)!;
   }
 
@@ -238,11 +272,111 @@ export class ReportService {
   }
 
   private updateSuppressedCount(taskId: number): void {
-    const count = this.applySuppression(taskId);
-    if (count > 0) {
-      this.db.prepare('UPDATE report SET issue_count = MAX(0, issue_count - ?) WHERE task_id = ?')
-        .run(count, taskId);
+    this.applySuppression(taskId);
+    this.recomputeActiveIssueCount(taskId);
+  }
+
+  /** Recompute active issue_count (excludes suppressed and rejected-by-verifier rows). */
+  recomputeActiveIssueCount(taskId: number): number {
+    const report = this.db.prepare('SELECT id FROM report WHERE task_id = ?').get(taskId) as
+      | { id: number }
+      | undefined;
+    if (!report) return 0;
+    const count = (
+      this.db
+        .prepare(
+          `SELECT COUNT(*) FROM report_issue
+           WHERE report_id = ? AND suppressed = 0 AND COALESCE(verify_status, '') != 'rejected'`
+        )
+        .pluck()
+        .get(report.id) as number
+    ) ?? 0;
+    this.db.prepare('UPDATE report SET issue_count = ? WHERE id = ?').run(count, report.id);
+    return count;
+  }
+
+  /** Restore an issue previously rejected by the secondary LLM verifier. */
+  restoreRejectedIssue(taskId: number, issueId: number): { issueCount: number; summary: string } | null {
+    const report = this.db.prepare('SELECT id, verify_stats FROM report WHERE task_id = ?').get(taskId) as
+      | { id: number; verify_stats: string | null }
+      | undefined;
+    if (!report) return null;
+    const info = this.db
+      .prepare(
+        `UPDATE report_issue
+         SET verify_status = 'restored'
+         WHERE id = ? AND report_id = ? AND verify_status = 'rejected'`
+      )
+      .run(issueId, report.id);
+    if (info.changes === 0) return null;
+
+    const active = this.issues(taskId, { sortBySeverity: true });
+    const breakdown = formatSeverityBreakdown(active);
+    const summary = active.length === 0
+      ? '未发现缺陷'
+      : `发现 ${active.length} 个缺陷${breakdown ? `（${breakdown}）` : ''}`;
+    const stats = parseVerifyStatsJson(report.verify_stats);
+    if (stats) {
+      stats.rejectedCount = Math.max(0, stats.rejectedCount - 1);
+      stats.keptCount += 1;
+      this.db
+        .prepare('UPDATE report SET issue_count = ?, summary = ?, verify_stats = ? WHERE id = ?')
+        .run(active.length, summary, JSON.stringify(stats), report.id);
+    } else {
+      this.db
+        .prepare('UPDATE report SET issue_count = ?, summary = ? WHERE id = ?')
+        .run(active.length, summary, report.id);
     }
+    return { issueCount: active.length, summary };
+  }
+
+  /** Persist manual re-verification results back onto existing report_issue rows. */
+  applyVerificationUpdate(
+    taskId: number,
+    updates: {
+      id: number;
+      severity?: string;
+      description: string;
+      verifyStatus?: VerifyStatus;
+      verifyReason?: string;
+      verifyConfidence?: number;
+      originalSeverity?: string;
+    }[],
+    verifyStats: VerifyStats
+  ): StoredReport | null {
+    const report = this.db.prepare('SELECT id FROM report WHERE task_id = ?').get(taskId) as
+      | { id: number }
+      | undefined;
+    if (!report) return null;
+    const updateStmt = this.db.prepare(
+      `UPDATE report_issue
+       SET severity = ?, description = ?, verify_status = ?, verify_reason = ?,
+           verify_confidence = ?, original_severity = ?
+       WHERE id = ? AND report_id = ?`
+    );
+    this.db.transaction(() => {
+      for (const u of updates) {
+        updateStmt.run(
+          u.severity ?? null,
+          u.description,
+          u.verifyStatus ?? null,
+          u.verifyReason ?? null,
+          u.verifyConfidence ?? null,
+          u.originalSeverity ?? null,
+          u.id,
+          report.id
+        );
+      }
+      const active = this.issues(taskId, { sortBySeverity: true });
+      const breakdown = formatSeverityBreakdown(active);
+      const summary = active.length === 0
+        ? '未发现缺陷'
+        : `发现 ${active.length} 个缺陷${breakdown ? `（${breakdown}）` : ''}`;
+      this.db
+        .prepare('UPDATE report SET issue_count = ?, summary = ?, verify_stats = ? WHERE id = ?')
+        .run(active.length, summary, JSON.stringify(verifyStats), report.id);
+    })();
+    return this.get(taskId);
   }
 
   /** Engine display name for a task (null → 历史任务，报告页显示 ocr（历史）). */
@@ -309,7 +443,8 @@ export class ReportService {
     issueCount: number,
     parsedOk: boolean,
     comments?: ReportComment[],
-    engineName: string | null = null
+    engineName: string | null = null,
+    verifyStats: VerifyStats | null = null
   ): StoredReport {
     const tx = this.db.transaction(() => {
       const existing = this.db.prepare('SELECT id FROM report WHERE task_id = ?').get(taskId) as
@@ -320,16 +455,19 @@ export class ReportService {
       }
       const info = this.db
         .prepare(
-          `INSERT INTO report (task_id, summary, issue_count, raw_path, parsed_ok, engine)
-           VALUES (?, ?, ?, ?, ?, ?)`
+          `INSERT INTO report (task_id, summary, issue_count, raw_path, parsed_ok, engine, verify_stats)
+           VALUES (?, ?, ?, ?, ?, ?, ?)`
         )
-        .run(taskId, summary, issueCount, rawPath, parsedOk ? 1 : 0, engineName);
+        .run(taskId, summary, issueCount, rawPath, parsedOk ? 1 : 0, engineName, verifyStats ? JSON.stringify(verifyStats) : null);
       const reportId = Number(info.lastInsertRowid);
       if (comments) {
         const insertIssue = this.db
           .prepare(
-            `INSERT INTO report_issue (report_id, file, line, end_line, severity, category, description, suggestion, fingerprint)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+            `INSERT INTO report_issue (
+               report_id, file, line, end_line, severity, category, description, suggestion, fingerprint,
+               verify_status, verify_reason, verify_confidence, original_severity
+             )
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
           );
         // Engines occasionally emit the same finding twice (observed: ocr's
         // double agent pass records one code_comment per pass). Report views
@@ -362,7 +500,11 @@ export class ReportService {
             c.category ?? null,
             c.content ?? '',
             c.suggestion ?? null,
-            fingerprint
+            fingerprint,
+            c.verifyStatus ?? null,
+            c.verifyReason ?? null,
+            c.verifyConfidence ?? null,
+            c.originalSeverity ?? null
           );
           inserted++;
         }
@@ -399,7 +541,9 @@ export class ReportService {
       | { id: number }
       | undefined;
     if (!row) return [];
-    const visibleOnly = opts.includeSuppressed ? '' : ' AND suppressed = 0';
+    const visibleOnly = opts.includeSuppressed
+      ? ''
+      : " AND suppressed = 0 AND COALESCE(verify_status, '') != 'rejected'";
     const severityOrder = opts.sortBySeverity
       ? `CASE lower(trim(severity))
           WHEN 'critical' THEN 0
@@ -425,14 +569,19 @@ export class ReportService {
       suggestion: (r.suggestion as string | null) ?? null,
       suppressed: r.suppressed === 1,
       suppressedBy: (r.suppressed_by as number | null) ?? null,
+      verifyStatus: (r.verify_status as VerifyStatus | null) ?? null,
+      verifyReason: (r.verify_reason as string | null) ?? null,
+      verifyConfidence: typeof r.verify_confidence === 'number' ? r.verify_confidence : null,
+      originalSeverity: (r.original_severity as string | null) ?? null,
     }));
   }
 
-  /** Full detail: index row + parsed issues + raw JSON text. */
+  /** Full detail: index row + parsed issues + suppressed/rejected audit lists + raw JSON text. */
   detail(taskId: number): {
     report: StoredReport;
     issues: (StoredIssue & { feedback?: IssueFeedback })[];
     suppressedIssues: (StoredIssue & { feedback?: IssueFeedback })[];
+    rejectedIssues: (StoredIssue & { feedback?: IssueFeedback })[];
     raw: string | null;
   } | null {
     const report = this.get(taskId);
@@ -472,8 +621,9 @@ export class ReportService {
     });
     return {
       report,
-      issues: all.filter((i) => !i.suppressed),
+      issues: all.filter((i) => !i.suppressed && i.verifyStatus !== 'rejected'),
       suppressedIssues: all.filter((i) => i.suppressed),
+      rejectedIssues: all.filter((i) => !i.suppressed && i.verifyStatus === 'rejected'),
       raw,
     };
   }
