@@ -159,6 +159,22 @@ describe('v25 dashboard migration compatibility', () => {
     // Roll back v25 and v26 to simulate an existing v24 production database.
     db.exec(`
       DELETE FROM schema_migrations WHERE version >= 25;
+      DELETE FROM setting WHERE key = 'audit_retention_days';
+      DROP INDEX IF EXISTS idx_audit_log_created_at;
+      DROP INDEX IF EXISTS idx_audit_log_module_id;
+      DROP INDEX IF EXISTS idx_audit_log_user_id;
+      DROP INDEX IF EXISTS idx_audit_log_status_id;
+      DROP INDEX IF EXISTS idx_audit_log_action_id;
+      ALTER TABLE audit_log DROP COLUMN module;
+      ALTER TABLE audit_log DROP COLUMN target_type;
+      ALTER TABLE audit_log DROP COLUMN target_id;
+      ALTER TABLE audit_log DROP COLUMN status;
+      ALTER TABLE audit_log DROP COLUMN http_method;
+      ALTER TABLE audit_log DROP COLUMN http_path;
+      ALTER TABLE audit_log DROP COLUMN status_code;
+      ALTER TABLE audit_log DROP COLUMN duration_ms;
+      ALTER TABLE audit_log DROP COLUMN meta_json;
+      ALTER TABLE audit_log DROP COLUMN user_agent;
       DROP INDEX IF EXISTS idx_issue_verify_status;
       ALTER TABLE report_issue DROP COLUMN verify_status;
       ALTER TABLE report_issue DROP COLUMN verify_reason;
@@ -314,6 +330,22 @@ describe('v25 dashboard migration compatibility', () => {
     db = openDatabase({ dataDir: dir });
     db.exec(`
       DELETE FROM schema_migrations WHERE version >= 21;
+      DELETE FROM setting WHERE key = 'audit_retention_days';
+      DROP INDEX IF EXISTS idx_audit_log_created_at;
+      DROP INDEX IF EXISTS idx_audit_log_module_id;
+      DROP INDEX IF EXISTS idx_audit_log_user_id;
+      DROP INDEX IF EXISTS idx_audit_log_status_id;
+      DROP INDEX IF EXISTS idx_audit_log_action_id;
+      ALTER TABLE audit_log DROP COLUMN module;
+      ALTER TABLE audit_log DROP COLUMN target_type;
+      ALTER TABLE audit_log DROP COLUMN target_id;
+      ALTER TABLE audit_log DROP COLUMN status;
+      ALTER TABLE audit_log DROP COLUMN http_method;
+      ALTER TABLE audit_log DROP COLUMN http_path;
+      ALTER TABLE audit_log DROP COLUMN status_code;
+      ALTER TABLE audit_log DROP COLUMN duration_ms;
+      ALTER TABLE audit_log DROP COLUMN meta_json;
+      ALTER TABLE audit_log DROP COLUMN user_agent;
       DROP TABLE IF EXISTS memory_evolution_log;
       DROP TABLE IF EXISTS memory_wiki_fts;
       DROP TABLE IF EXISTS memory_wiki_page;
@@ -411,7 +443,7 @@ describe('v26 post-review verifier migration compatibility', () => {
     db.close();
 
     db = openDatabase({ dataDir: dir });
-    expect(db.pragma('user_version', { simple: true })).toBe(26);
+    expect(db.pragma('user_version', { simple: true })).toBe(SCHEMA_VERSION);
     expect(db.pragma('foreign_keys', { simple: true })).toBe(1);
     expect(db.pragma('foreign_key_check')).toEqual([]);
 
@@ -442,5 +474,72 @@ describe('v26 post-review verifier migration compatibility', () => {
     db = openDatabase({ dataDir: dir });
     expect(db.prepare('SELECT COUNT(*) FROM schema_migrations').pluck().get()).toBe(SCHEMA_VERSION);
     expect(db.prepare('SELECT COUNT(*) FROM report_issue').pluck().get()).toBe(1);
+  });
+});
+
+describe('v27 audit_log v2 migration compatibility', () => {
+  it('upgrades a populated v26 database, backfills historical modules, seeds 180-day retention, and stays idempotent', () => {
+    db = openDatabase({ dataDir: dir });
+    db.exec(`
+      DELETE FROM schema_migrations WHERE version = 27;
+      DELETE FROM setting WHERE key = 'audit_retention_days';
+      DROP INDEX IF EXISTS idx_audit_log_created_at;
+      DROP INDEX IF EXISTS idx_audit_log_module_id;
+      DROP INDEX IF EXISTS idx_audit_log_user_id;
+      DROP INDEX IF EXISTS idx_audit_log_status_id;
+      DROP INDEX IF EXISTS idx_audit_log_action_id;
+      ALTER TABLE audit_log DROP COLUMN module;
+      ALTER TABLE audit_log DROP COLUMN target_type;
+      ALTER TABLE audit_log DROP COLUMN target_id;
+      ALTER TABLE audit_log DROP COLUMN status;
+      ALTER TABLE audit_log DROP COLUMN http_method;
+      ALTER TABLE audit_log DROP COLUMN http_path;
+      ALTER TABLE audit_log DROP COLUMN status_code;
+      ALTER TABLE audit_log DROP COLUMN duration_ms;
+      ALTER TABLE audit_log DROP COLUMN meta_json;
+      ALTER TABLE audit_log DROP COLUMN user_agent;
+      PRAGMA user_version = 26;
+    `);
+
+    db.prepare("INSERT INTO audit_log (username, action, target, detail) VALUES ('alice', 'auth.login', 'alice', 'ok')").run();
+    db.prepare("INSERT INTO audit_log (username, action, target, detail) VALUES ('admin', 'user.create', 'bob', 'ok')").run();
+    db.prepare("INSERT INTO audit_log (username, action, target, detail) VALUES ('admin', 'role.update', 'dev', 'ok')").run();
+    db.prepare("INSERT INTO audit_log (username, action, target, detail) VALUES ('admin', 'custom.op', 'x', 'ok')").run();
+    db.close();
+
+    db = openDatabase({ dataDir: dir });
+    expect(db.pragma('user_version', { simple: true })).toBe(27);
+    expect(db.pragma('foreign_keys', { simple: true })).toBe(1);
+    expect(db.pragma('foreign_key_check')).toEqual([]);
+
+    const rows = db.prepare('SELECT action, module, status FROM audit_log ORDER BY id ASC').all() as {
+      action: string;
+      module: string;
+      status: string;
+    }[];
+    expect(rows).toEqual([
+      { action: 'auth.login', module: 'auth', status: 'success' },
+      { action: 'user.create', module: 'user', status: 'success' },
+      { action: 'role.update', module: 'user', status: 'success' },
+      { action: 'custom.op', module: 'system', status: 'success' },
+    ]);
+
+    expect(
+      db.prepare("SELECT value FROM setting WHERE key = 'audit_retention_days'").pluck().get()
+    ).toBe('180');
+
+    const indexes = (
+      db.prepare("SELECT name FROM sqlite_master WHERE type = 'index'").all() as { name: string }[]
+    ).map((r) => r.name);
+    expect(indexes).toContain('idx_audit_log_created_at');
+    expect(indexes).toContain('idx_audit_log_module_id');
+    expect(indexes).toContain('idx_audit_log_user_id');
+    expect(indexes).toContain('idx_audit_log_status_id');
+    expect(indexes).toContain('idx_audit_log_action_id');
+
+    db.close();
+    db = openDatabase({ dataDir: dir });
+    expect(db.prepare('SELECT COUNT(*) FROM schema_migrations').pluck().get()).toBe(SCHEMA_VERSION);
+    expect(db.prepare('SELECT COUNT(*) FROM audit_log').pluck().get()).toBe(4);
   });
 });

@@ -60,6 +60,7 @@ export const en: Record<MessageKey, string> = {
   'nav.mcp': 'MCP Servers',
   'nav.notifications': 'Notifications',
   'nav.logs': 'Runtime Logs',
+  'nav.auditLogs': 'Audit Logs',
   'nav.users': 'Users & Roles',
   'nav.settings': 'Settings',
   'nav.pendingRegs': '{count} pending approvals',

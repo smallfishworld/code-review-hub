@@ -58,6 +58,7 @@ export const zhCN = {
   'nav.mcp': 'MCP 服务器',
   'nav.notifications': '通知配置',
   'nav.logs': '运行日志',
+  'nav.auditLogs': '审计日志',
   'nav.users': '用户与权限',
   'nav.settings': '系统设置',
   'nav.pendingRegs': '{count} 条待审批',

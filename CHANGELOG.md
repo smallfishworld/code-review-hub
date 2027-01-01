@@ -5,6 +5,24 @@ When preparing a new release, add a `## [X.Y.Z] - YYYY-MM-DD` section with `### 
 
 ---
 
+## [0.4.3] - 2027-01-01
+
+### English
+
+- **Structured Audit Log Module (Phase 1, Schema v27)**: Upgraded `audit_log` with structured columns (`module`, `target_type`, `target_id`, `status`, `http_method`, `http_path`, `status_code`, `duration_ms`, `meta_json`, `user_agent`), 5 query indexes, historical `module` backfill, and a default **180-day retention policy** (`30–3650` days configurable, startup + daily auto-pruning logged as `system.audit_prune`). Added a global Fastify `onResponse` audit interceptor (`server/src/audit/auditInterceptor.ts`) covering all write routes in `permissions.ts` and `403` access denials with recursive secret redaction (`<= 4 KB` JSON cap), accurate `failure`/`denied` status tracking for login attempts without duplicate logging, and Fail-Open persistence.
+- **Audit Log Console, Filtering & Export**: Added a dedicated `/audit-logs` page (scoped strictly to `user:manage`, linked from the sidebar and `/admin/users?tab=audit`) with 4 KPI cards, time/module/status/actor/keyword filtering, expandable inline request & redacted JSON metadata panels, pagination, retention configuration & manual prune, and formula-safe **CSV** (UTF-8 BOM) / **JSONL** exports (`audit.export` self-audited).
+- **High-Risk Audit Alerting (Phase 2)**: Added `AuditAlertDispatcher` (`server/src/audit/auditAlerts.ts`) integrated with `NotificationSender.notifyAuditAlert` across all enabled `email`, `chat`, and `gateway` channels. Supports 4 configurable rules (`access_denied`, `login_brute_force` sliding window, `destructive_change`, `privilege_change`), per-key cooldown deduplication, threshold/cooldown settings on `/audit-logs`, and one-click `发送测试告警` (`POST /api/audit-logs/alerts/test`).
+- **Verifier False-Positive Hardening & Priority Auto-Escalation**: Hardened `contextVerifier` / `agentVerifier` prompts with 6 explicit false-positive rejection rules (including same-function duplicate collapsing) and anti-over-downgrade guidance for newly added functions with 0 callers; coerced `attribution=false` / `factVerified=false` to `reject` and upgraded `auto` escalation with priority ordering and `stage1Hints` forwarding (verified on `libuv` adversarial benchmark: `4/4` recall, `8/8` FP rejected, `100%` F1).
+
+### 简体中文
+
+- **结构化审计日志模块（Phase 1，数据库迁移 v27）**：在既有 `audit_log` 表增量新增 `module`、`target_type`、`target_id`、`status`、`http_method`、`http_path`、`status_code`、`duration_ms`、`meta_json`、`user_agent` 字段与 5 条查询索引，自动回填历史记录模块，默认启用 **180 天保留策略**（支持 `30–3650` 天配置，启动与每日自动清理并写入 `system.audit_prune`）。新增全局 Fastify `onResponse` 审计拦截器（`server/src/audit/auditInterceptor.ts`），完整覆盖 `permissions.ts` 全部写路由与 `403` 越权拒绝，内置递归敏感字段脱敏（`<= 4 KB` 上限）、登录失败/禁用准确状态标记且无重复记录，并坚持 Fail-Open 不影响主业务。
+- **审计日志独立控制台、多维筛选与导出**：新增 `/audit-logs` 页面（权限严格归属 `user:manage`，侧栏直达并在 `/admin/users?tab=audit` 提供跳转与徽章列），含 4 张 KPI 卡片、时间/模块/结果/操作人/关键词筛选、行展开查看请求详情与脱敏 JSON、分页、保留天数设置与立即清理，以及防公式注入的 **CSV**（UTF-8 BOM）/ **JSONL** 导出（导出动作自身入审计）。
+- **高危审计事件联动通知告警（Phase 2）**：新增 `AuditAlertDispatcher`（`server/src/audit/auditAlerts.ts`）并接入 `NotificationSender.notifyAuditAlert`，支持向所有已启用的邮件 / Chat Webhook / 推送网关渠道自动推送告警；内置 4 类规则（越权拒绝 403、连续登录失败爆破、高危资源删除、权限与安全配置变更）、同类事件冷却去重、页面内策略配置以及一键 `发送测试告警`（`POST /api/audit-logs/alerts/test`）。
+- **二次核对误报过滤增强（自 v0.4.2 以来已合入）**：补齐 6 类误报驳回规则（含同函数重复报告合并）与新增函数防过度降级指引，`attribution=false` / `factVerified=false` 强制归一化为 `reject`，并在 `auto` 分级升级中引入优先级排序与 `stage1Hints` 首轮结论透传（`libuv` 对抗评测：`4/4` 召回、`8/8` 误报拦截、`100%` F1）。
+
+---
+
 ## [0.4.2] - 2027-01-01
 
 ### English

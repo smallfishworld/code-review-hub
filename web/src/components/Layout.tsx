@@ -150,6 +150,17 @@ const NAV_GROUPS: NavGroup[] = [
         ),
       },
       {
+        to: '/audit-logs',
+        labelKey: 'nav.auditLogs',
+        perm: 'user:manage',
+        icon: (
+          <svg {...iconProps}>
+            <path d="M10 2.8 15.8 5v4.6c0 3.7-2.4 6.5-5.8 7.6-3.4-1.1-5.8-3.9-5.8-7.6V5L10 2.8Z" />
+            <path d="m7.5 10 1.8 1.8 3.4-3.6" />
+          </svg>
+        ),
+      },
+      {
         to: '/admin/users',
         labelKey: 'nav.users',
         perm: 'user:manage',

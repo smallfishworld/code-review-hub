@@ -5,7 +5,7 @@ import { issueFingerprint } from '../memory/suppressFilter.js';
 
 export type RepoType = 'svn' | 'git';
 
-export const SCHEMA_VERSION = 26;
+export const SCHEMA_VERSION = 27;
 
 /**
  * Ordered, append-only list of migrations. Each entry runs once, tracked in
@@ -871,6 +871,39 @@ const MIGRATIONS: {
         ALTER TABLE repo ADD COLUMN verify_override TEXT
           CHECK (verify_override IS NULL OR verify_override IN ('off','auto','context','agent'));
         CREATE INDEX IF NOT EXISTS idx_issue_verify_status ON report_issue(verify_status);
+      `);
+    },
+  },
+  {
+    version: 27,
+    name: 'audit-log-v2-structured-and-retention',
+    up: (db) => {
+      db.exec(`
+        ALTER TABLE audit_log ADD COLUMN module TEXT NOT NULL DEFAULT 'auth';
+        ALTER TABLE audit_log ADD COLUMN target_type TEXT;
+        ALTER TABLE audit_log ADD COLUMN target_id TEXT;
+        ALTER TABLE audit_log ADD COLUMN status TEXT NOT NULL DEFAULT 'success'
+          CHECK (status IN ('success','failure','denied'));
+        ALTER TABLE audit_log ADD COLUMN http_method TEXT;
+        ALTER TABLE audit_log ADD COLUMN http_path TEXT;
+        ALTER TABLE audit_log ADD COLUMN status_code INTEGER;
+        ALTER TABLE audit_log ADD COLUMN duration_ms INTEGER;
+        ALTER TABLE audit_log ADD COLUMN meta_json TEXT;
+        ALTER TABLE audit_log ADD COLUMN user_agent TEXT;
+
+        UPDATE audit_log SET module = CASE
+          WHEN action LIKE 'auth.%' THEN 'auth'
+          WHEN action LIKE 'user.%' OR action LIKE 'role.%' OR action LIKE 'registration.%' THEN 'user'
+          ELSE 'system'
+        END;
+
+        CREATE INDEX IF NOT EXISTS idx_audit_log_created_at ON audit_log(created_at DESC);
+        CREATE INDEX IF NOT EXISTS idx_audit_log_module_id ON audit_log(module, id DESC);
+        CREATE INDEX IF NOT EXISTS idx_audit_log_user_id ON audit_log(username, id DESC);
+        CREATE INDEX IF NOT EXISTS idx_audit_log_status_id ON audit_log(status, id DESC);
+        CREATE INDEX IF NOT EXISTS idx_audit_log_action_id ON audit_log(action, id DESC);
+
+        INSERT OR IGNORE INTO setting (key, value) VALUES ('audit_retention_days', '180');
       `);
     },
   },

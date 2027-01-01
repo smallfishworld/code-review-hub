@@ -227,63 +227,8 @@ export class SessionStore {
   }
 }
 
-export class AuditLogger {
-  constructor(private readonly db: Database.Database) {}
-
-  log(entry: {
-    userId?: number | null;
-    username: string;
-    action: string;
-    target?: string | null;
-    detail?: string | null;
-    ip?: string | null;
-  }): void {
-    try {
-      this.db
-        .prepare(
-          `INSERT INTO audit_log (user_id, username, action, target, detail, ip)
-           VALUES (?, ?, ?, ?, ?, ?)`
-        )
-        .run(
-          entry.userId ?? null,
-          entry.username,
-          entry.action,
-          entry.target ?? null,
-          entry.detail ?? null,
-          entry.ip ?? null
-        );
-    } catch {
-      // Audit failures must never break business operations.
-    }
-  }
-
-  list(limit = 100): {
-    id: number;
-    userId: number | null;
-    username: string;
-    action: string;
-    target: string | null;
-    detail: string | null;
-    ip: string | null;
-    createdAt: string;
-  }[] {
-    const parsed = Number.isFinite(limit) ? Math.floor(limit) : 100;
-    const safeLimit = Math.min(Math.max(parsed, 1), 500);
-    const rows = this.db
-      .prepare('SELECT * FROM audit_log ORDER BY id DESC LIMIT ?')
-      .all(safeLimit) as Record<string, unknown>[];
-    return rows.map((r) => ({
-      id: r.id as number,
-      userId: (r.user_id as number | null) ?? null,
-      username: r.username as string,
-      action: r.action as string,
-      target: (r.target as string | null) ?? null,
-      detail: (r.detail as string | null) ?? null,
-      ip: (r.ip as string | null) ?? null,
-      createdAt: r.created_at as string,
-    }));
-  }
-}
+export { AuditService as AuditLogger } from '../audit/auditService.js';
+import type { AuditService as AuditLogger } from '../audit/auditService.js';
 
 export const INITIAL_ADMIN_PASSWORD_FILE = 'initial-admin-password.txt';
 
@@ -455,7 +400,7 @@ export class AuthService {
           throw new AuthError(`您的注册申请已被拒绝${reason}`, 403, 'REGISTRATION_REJECTED');
         }
       }
-      this.audit.log({ username, action: 'auth.login_failed', detail: '用户名或密码错误', ip });
+      this.audit.log({ username, action: 'auth.login_failed', status: 'failure', detail: '用户名或密码错误', ip });
       throw new AuthError('用户名或密码错误', 401);
     }
 
@@ -475,6 +420,7 @@ export class AuthService {
         userId: row.id,
         username: row.username,
         action: 'auth.login_failed',
+        status: 'failure',
         detail: lockedUntil ? '密码错误并触发账号锁定' : '密码错误',
         ip,
       });
@@ -486,6 +432,7 @@ export class AuthService {
         userId: row.id,
         username: row.username,
         action: 'auth.login_blocked',
+        status: 'denied',
         detail: '账号已禁用',
         ip,
       });

@@ -24,6 +24,9 @@ import { buildNotificationRoutes } from './notifications/notificationRoutes.js';
 import { buildShareRoutes } from './share/shareRoutes.js';
 import { buildAuthRoutes } from './auth/authRoutes.js';
 import { InitialAdminSetupError } from './auth/authenticator.js';
+import { registerAuditInterceptor } from './audit/auditInterceptor.js';
+import { buildAuditRoutes } from './audit/auditRoutes.js';
+import { AuditAlertDispatcher } from './audit/auditAlerts.js';
 import { SettingsService } from './settings/settingsService.js';
 import { buildSettingsRoutes } from './settings/settingsRoutes.js';
 import { LogService } from './logs/logService.js';
@@ -134,6 +137,7 @@ async function main() {
     },
   });
   authRoutes.register(app);
+  registerAuditInterceptor(app, authRoutes.audit);
 
   if (authRequired && authRoutes.initialAdmin) {
     const { username, filePath } = authRoutes.initialAdmin;
@@ -212,6 +216,16 @@ async function main() {
   notifyRegistrationFn = (req) => {
     void notifications.sender?.notifyRegistration(req);
   };
+  const auditAlerts = new AuditAlertDispatcher(
+    db,
+    (alert) =>
+      notifications.sender
+        ? notifications.sender.notifyAuditAlert(alert)
+        : Promise.resolve({ channelCount: 0, sent: 0, failed: 0 }),
+    logs
+  );
+  authRoutes.audit.setEventListener((record) => auditAlerts.handleRecord(record));
+  buildAuditRoutes(authRoutes.audit, { alerts: auditAlerts }).register(app);
 
   // --- static SPA (production build) ---------------------------------------
   if (webDist) {
@@ -231,8 +245,10 @@ async function main() {
   // --- startup recovery ----------------------------------------------------
   queue.recoverFromRestart();
   monitor.start();
+  authRoutes.audit.startRetentionTimer(logs);
 
   app.addHook('onClose', async () => {
+    authRoutes.audit.stopRetentionTimer();
     monitor.stop();
     await queue.drainForShutdown();
     db.close();

@@ -1,6 +1,6 @@
 import { TableWindow } from '../components/TableWindow';
 import { useId, useRef, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import {
   api,
   type AuditLogDto,
@@ -998,14 +998,21 @@ export function AdminUsersPage() {
 
       {tab === 'audit' && (
         <section className="card">
-          <h2>安全与权限审计日志</h2>
+          <div className="card-head">
+            <h2>安全与权限审计日志</h2>
+            <Link to="/audit-logs" className="btn-link">
+              前往完整审计日志 →
+            </Link>
+          </div>
           <TableWindow label="安全与权限审计日志">
             <table className="table compact">
               <thead>
                 <tr>
                   <th>时间</th>
                   <th>操作人</th>
+                  <th>模块</th>
                   <th>动作</th>
+                  <th>结果</th>
                   <th>目标</th>
                   <th>详情</th>
                   <th>IP</th>
@@ -1017,7 +1024,19 @@ export function AdminUsersPage() {
                     <td className="small nowrap">{formatTime(log.createdAt)}</td>
                     <td className="mono">{log.username}</td>
                     <td>
+                      <span className="tag category">{log.module}</span>
+                    </td>
+                    <td>
                       <span className="tag category">{log.action}</span>
+                    </td>
+                    <td>
+                      <span className={`audit-status-badge status-${log.status}`}>
+                        {log.status === 'denied'
+                          ? '越权拒绝'
+                          : log.status === 'failure'
+                            ? '失败'
+                            : '成功'}
+                      </span>
                     </td>
                     <td className="mono">{log.target ?? '—'}</td>
                     <td className="small">{log.detail ?? '—'}</td>

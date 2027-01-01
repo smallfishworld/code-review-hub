@@ -245,9 +245,24 @@ const ROUTE_RULES: RouteRule[] = [
   { method: 'GET', pattern: /^\/api\/settings\/verifier$/, access: 'authenticated' },
   { method: 'PUT', pattern: /^\/api\/settings\/verifier$/, access: 'engine:edit' },
 
+  // --- Audit logs (scoped strictly to user:manage) ---
+  { method: 'GET', pattern: /^\/api\/audit-logs$/, access: 'user:manage' },
+  { method: 'GET', pattern: /^\/api\/audit-logs\/stats$/, access: 'user:manage' },
+  { method: 'GET', pattern: /^\/api\/audit-logs\/export$/, access: 'user:manage' },
+  { method: 'GET', pattern: /^\/api\/audit-logs\/settings$/, access: 'user:manage' },
+  { method: 'PUT', pattern: /^\/api\/audit-logs\/settings$/, access: 'user:manage' },
+  { method: 'POST', pattern: /^\/api\/audit-logs\/prune$/, access: 'user:manage' },
+  { method: 'POST', pattern: /^\/api\/audit-logs\/alerts\/test$/, access: 'user:manage' },
+
   // --- Admin (users, roles, registrations, audit logs) ---
   { method: '*', pattern: /^\/api\/admin(\/|$)/, access: 'user:manage' },
 ];
+
+export function listWriteRouteRules(): { method: string; pattern: RegExp }[] {
+  return ROUTE_RULES.filter((r) => r.method !== 'GET' && r.method !== 'HEAD' && r.method !== 'OPTIONS').map(
+    (r) => ({ method: r.method, pattern: r.pattern })
+  );
+}
 
 export function requiredAccessFor(method: string, urlPath: string): RouteAccess {
   const m = method.toUpperCase();

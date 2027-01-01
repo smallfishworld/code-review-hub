@@ -14,6 +14,7 @@ import type { GatewayChannel } from './gatewayChannel.js';
 import { matchesTrigger, type NotificationContext, type NotificationLevel } from './types.js';
 import { statusLabel, formatCommitDate } from './render.js';
 import type { BaseUrlSource } from '../settings/settingsService.js';
+import type { AuditAlertDispatchResult, AuditAlertPayload } from '../audit/auditAlerts.js';
 
 /**
  * Notification sender (task 6.4).
@@ -382,6 +383,71 @@ export class NotificationSender {
         }
       })
     );
+  }
+
+  /** Notify admins via all enabled channels when a high-risk audit alert fires. */
+  async notifyAuditAlert(alert: AuditAlertPayload): Promise<AuditAlertDispatchResult> {
+    const channels = this.channels.enabledChannels();
+    if (channels.length === 0) {
+      return { channelCount: 0, sent: 0, failed: 0 };
+    }
+
+    const auditUrl = `${this.baseUrl()}/audit-logs`;
+    const admins = this.resolveAdminRecipients();
+    const severityLabel = alert.severity === 'critical' ? '严重' : '警告';
+    const subject = `【代码评审平台 · 安全审计${severityLabel}】${alert.title}`;
+    const lines = [
+      alert.summary,
+      `动作：${alert.action}`,
+      `操作人：${alert.username}`,
+      ...(alert.target ? [`目标：${alert.target}`] : []),
+      ...(alert.ip ? [`来源 IP：${alert.ip}`] : []),
+      `时间：${formatCommitDate(alert.occurredAt)}`,
+      `审计日志：${auditUrl}`,
+    ];
+    const text = lines.join('\n');
+    const level: NotificationLevel = alert.severity === 'critical' ? 'error' : 'warning';
+    const context: NotificationContext = {
+      repo: '安全审计告警',
+      repo_url: auditUrl,
+      node: alert.action,
+      author: admins.chatIds.length > 0 ? admins.chatIds.join(',') : 'admin',
+      commit_message: alert.title,
+      commit_date: formatCommitDate(alert.occurredAt),
+      status: severityLabel,
+      level,
+      summary: alert.summary,
+      issue_count: '1',
+      report_url: auditUrl,
+    };
+
+    let sent = 0;
+    let failed = 0;
+    await Promise.all(
+      channels.map(async (channel) => {
+        try {
+          if (channel.type === 'email') {
+            await this.email.sendRaw(channel.id, {
+              subject,
+              text,
+              to: admins.emails.length > 0 ? admins.emails : undefined,
+            });
+          } else if (channel.type === 'gateway') {
+            await this.gateway.send(channel.id, context);
+          } else {
+            await this.chat.send(channel.id, context);
+          }
+          sent++;
+          this.log(null, channel.id, 'sent', `高危审计告警：${alert.title}`);
+        } catch (err) {
+          failed++;
+          const msg = err instanceof Error ? err.message : String(err);
+          this.log(null, channel.id, 'failed', `高危审计告警失败（${alert.title}）：${msg}`);
+        }
+      })
+    );
+
+    return { channelCount: channels.length, sent, failed };
   }
 
   /** Build the template context for a task. */

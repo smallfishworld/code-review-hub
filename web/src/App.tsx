@@ -32,6 +32,10 @@ const DashboardPage = lazy(async () => ({
   default: (await import('./pages/DashboardPage')).DashboardPage,
 }));
 
+const AuditLogsPage = lazy(async () => ({
+  default: (await import('./pages/AuditLogsPage')).AuditLogsPage,
+}));
+
 export default function App() {
   return (
     <I18nProvider>
@@ -114,6 +118,16 @@ export default function App() {
                     element={
                       <RequirePermission perm="log:manage">
                         <LogsPage />
+                      </RequirePermission>
+                    }
+                  />
+                  <Route
+                    path="/audit-logs"
+                    element={
+                      <RequirePermission perm="user:manage">
+                        <Suspense fallback={<progress />}>
+                          <AuditLogsPage />
+                        </Suspense>
                       </RequirePermission>
                     }
                   />

@@ -406,15 +406,97 @@ export interface RegistrationDto {
   createdAt: string;
 }
 
+export type AuditModule =
+  | 'auth'
+  | 'user'
+  | 'repo'
+  | 'task'
+  | 'verifier'
+  | 'feedback'
+  | 'share'
+  | 'monitor'
+  | 'memory'
+  | 'provider'
+  | 'engine'
+  | 'mcp'
+  | 'notification'
+  | 'settings'
+  | 'logs'
+  | 'system';
+
+export type AuditStatus = 'success' | 'failure' | 'denied';
+
 export interface AuditLogDto {
   id: number;
   userId: number | null;
   username: string;
+  module: AuditModule;
   action: string;
   target: string | null;
+  targetType: string | null;
+  targetId: string | null;
+  status: AuditStatus;
   detail: string | null;
   ip: string | null;
+  userAgent: string | null;
+  httpMethod: string | null;
+  httpPath: string | null;
+  statusCode: number | null;
+  durationMs: number | null;
+  meta: Record<string, unknown> | null;
   createdAt: string;
+}
+
+export interface AuditLogPageDto {
+  items: AuditLogDto[];
+  total: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
+}
+
+export interface AuditStatsDto {
+  days: number;
+  total: number;
+  inRangeTotal: number;
+  last24h: number;
+  failures: number;
+  denied: number;
+  activeUsers: number;
+  byModule: { module: string; count: number }[];
+  topActors: { username: string; count: number }[];
+}
+
+export type AuditAlertRuleKey =
+  | 'access_denied'
+  | 'login_brute_force'
+  | 'destructive_change'
+  | 'privilege_change';
+
+export interface AuditAlertConfigDto {
+  enabled: boolean;
+  rules: AuditAlertRuleKey[];
+  loginFailThreshold: number;
+  cooldownSeconds: number;
+}
+
+export interface AuditAlertTestResultDto {
+  channelCount: number;
+  sent: number;
+  failed: number;
+}
+
+export interface AuditRetentionConfigDto {
+  retentionDays: number;
+  minDays: number;
+  maxDays: number;
+  alerts?: AuditAlertConfigDto;
+}
+
+export interface AuditPruneResultDto {
+  deleted: number;
+  retentionDays: number;
+  cutoff: string;
 }
 
 export interface DepInfo {
