@@ -24,6 +24,31 @@ const SEVERITY_RANK: Record<string, number> = {
   low: 1,
 };
 const MAX_AUTO_ESCALATIONS = 10;
+const LOW_CONFIDENCE_ESCALATION = 0.8;
+
+function effectiveVerdictOf(v: VerifierCandidateVerdict): 'keep' | 'downgrade' | 'reject' {
+  if (v.attribution === false || v.factVerified === false) {
+    return 'reject';
+  }
+  return v.verdict;
+}
+
+function escalationPriority(
+  c: VerifierBatchItem,
+  v: VerifierCandidateVerdict | undefined,
+  config: VerifierConfig
+): number {
+  const sev = (c.issue.severity ?? '').trim().toLowerCase();
+  const isHighRisk = sev === 'critical' || sev === 'high';
+  if (!v) return isHighRisk ? 1 : 0;
+  if (v.needDeepCheck) return 1;
+  const threshold = rejectThresholdFor(c.issue, config);
+  const eff = effectiveVerdictOf(v);
+  if (eff === 'reject' && v.confidence < threshold) return 2;
+  if (isHighRisk) return 3;
+  if (eff !== 'reject' && v.confidence < LOW_CONFIDENCE_ESCALATION) return 4;
+  return 0;
+}
 
 export function buildVerifiedSummary(issues: NormalizedIssue[]): string {
   const active = issues.filter((i) => i.verifyStatus !== 'rejected');
@@ -195,16 +220,15 @@ export async function verifyReviewIssues(opts: VerifyReviewOptions): Promise<Ver
       for (const [idx, v] of ctxRes.verdicts) finalVerdicts.set(idx, v);
 
       if (config.mode === 'auto' && opts.workspacePath) {
-        const escalate = candidates.filter((c) => {
-          const v = finalVerdicts.get(c.index);
-          const sev = (c.issue.severity ?? '').trim().toLowerCase();
-          const threshold = rejectThresholdFor(c.issue, config);
-          if (!v) return sev === 'critical' || sev === 'high';
-          if (v.needDeepCheck) return true;
-          if (sev === 'critical' || sev === 'high') return true;
-          if (v.verdict === 'reject' && v.confidence < threshold) return true;
-          return false;
-        }).slice(0, MAX_AUTO_ESCALATIONS);
+        const escalate = candidates
+          .map((item) => ({
+            item,
+            priority: escalationPriority(item, finalVerdicts.get(item.index), config),
+          }))
+          .filter((entry) => entry.priority > 0)
+          .sort((a, b) => a.priority - b.priority || a.item.index - b.item.index)
+          .slice(0, MAX_AUTO_ESCALATIONS)
+          .map((entry) => entry.item);
 
         if (escalate.length > 0) {
           opts.signal?.throwIfAborted();
@@ -225,6 +249,7 @@ export async function verifyReviewIssues(opts: VerifyReviewOptions): Promise<Ver
               maxTurns: config.maxAgentTurns,
               timeoutSec: config.agentTimeoutSec,
               signal: opts.signal,
+              stage1Hints: finalVerdicts,
             });
             inputTokens += agentRes.inputTokens;
             outputTokens += agentRes.outputTokens;
@@ -286,11 +311,12 @@ export async function verifyReviewIssues(opts: VerifyReviewOptions): Promise<Ver
     }
 
     const threshold = rejectThresholdFor(issue, config);
+    const effectiveVerdict = effectiveVerdictOf(v);
     const nextIssue: NormalizedIssue = { ...issue };
     let status: NormalizedIssue['verifyStatus'] = 'kept';
     let reason = v.reason;
 
-    if (v.verdict === 'reject') {
+    if (effectiveVerdict === 'reject') {
       if (v.confidence >= threshold) {
         status = 'rejected';
         rejectedCount++;
@@ -299,7 +325,7 @@ export async function verifyReviewIssues(opts: VerifyReviewOptions): Promise<Ver
         keptCount++;
         reason = `置信度未达驳回阈值（${Math.round(v.confidence * 100)}% < ${Math.round(threshold * 100)}%），已保留待人工确认：${v.reason}`;
       }
-    } else if (v.verdict === 'downgrade' && config.allowDowngrade && v.severity) {
+    } else if (effectiveVerdict === 'downgrade' && config.allowDowngrade && v.severity) {
       const oldSev = (issue.severity ?? '').trim().toLowerCase();
       const oldRank = SEVERITY_RANK[oldSev] ?? 0;
       const newRank = SEVERITY_RANK[v.severity] ?? 0;

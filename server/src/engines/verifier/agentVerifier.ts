@@ -270,6 +270,7 @@ export async function runAgentVerification(opts: {
   maxTurns: number;
   timeoutSec: number;
   signal?: AbortSignal;
+  stage1Hints?: Map<number, VerifierCandidateVerdict>;
 }): Promise<AgentVerifyResult> {
   const { settings, auth, node, workspacePath, candidates } = opts;
   const runtime = await createPiModelRuntime(settings);
@@ -306,8 +307,16 @@ export async function runAgentVerification(opts: {
     '你是独立的代码评审深度核对专家（证伪优先）。你可以使用 read_file、search_code、list_files、get_file_diff 只读工具跨文件查证调用方、类型定义、上游校验与改动归因。',
     '核心铁律：',
     '1. 严禁新增初审未提及的新缺陷！只核验给定 index 列表。',
-    '2. 若经源码查证发现问题已被上游防御/不成立/非本次改动引入，请判 reject 并引用具体文件与行号作为证据。',
-    '3. 明确保留真实文档/注释的事实性错误（与代码实现矛盾、参数/单位/默认值错误）。',
+    '2. 以下六类情形明确判定为误报（verdict="reject"，并引用具体文件与行号作为证据；当 attribution=false 或 factVerified=false 时必须直接判 reject）：',
+    '   - (a) 防御已存在：上游、同文件或跨文件调用方/被调方已有判空、边界检查、错误处理或锁释放。',
+    '   - (b) 标准安全惯用法：语言标准/库已保证安全的写法（如 free(NULL)/uv__free(NULL)、带长度上界且校验截断返回值的 snprintf 等）。',
+    '   - (c) 非本次改动：纯属本次 Diff 未修改的历史代码问题（attribution=false）。',
+    '   - (d) 主观风格挑刺：循环变量命名（如 i 改 idx）、格式偏好等无实际缺陷与维护风险的建议。',
+    '   - (e) 事实幻觉：初审声称释放/调用/越界了源码中根本不存在的符号、变量或行号（factVerified=false）。',
+    '   - (f) 同函数重复报告：与当前列表中另一条已保留的更完整/更严重条目属于同一函数同一根因或同一问题位置时，保留更完整的一条，对其余重复条目判 verdict="reject" 并在 reason 中注明"与 index=X 重复"（不要用 downgrade 保留重复项）。',
+    '3. 避免过度降级与误驳回：',
+    '   - 明确保留真实文档/注释的事实性错误（与代码实现矛盾、参数/单位/默认值错误）。',
+    '   - 不要仅因本次新增的公开/导出/辅助函数在当前仓库暂时没有调用方而降级或驳回；只要缺陷在函数自身契约下真实成立，请保持合理严重等级。',
     opts.allowDowngrade
       ? '4. 问题成立但严重等级虚高时，判 downgrade 并给出合理 severity（critical/high/medium/low）。'
       : '4. 当前策略禁止降级，仅输出 keep 或 reject。',
@@ -325,12 +334,17 @@ export async function runAgentVerification(opts: {
         ? `${i.startLine}-${i.endLine}`
         : String(i.startLine)
       : '未知';
+    const hint = opts.stage1Hints?.get(c.index);
+    const hintLine = hint
+      ? `- 首轮参考: ${hint.verdict}(conf=${hint.confidence.toFixed(2)}, attr=${hint.attribution}, fact=${hint.factVerified}${hint.needDeepCheck ? ', needDeepCheck=true' : ''}) — ${hint.reason.slice(0, 160)}`
+      : null;
     return [
       `### index=${c.index}`,
       `- 文件: ${i.file ?? '—'} (行: ${lineStr})`,
       `- 初审级别: ${i.severity ?? '未分级'} | 类型: ${i.category ?? 'other'} | needRewrite=${opts.allowRewrite && needsConciseRewrite(i.description)}`,
       `- 初审描述: ${i.description}`,
       ...(i.suggestion ? [`- 初审建议: ${i.suggestion.slice(0, 600)}`] : []),
+      ...(hintLine ? [hintLine] : []),
     ].join('\n');
   });
 

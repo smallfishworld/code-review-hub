@@ -343,6 +343,90 @@ describe('verifyReviewIssues orchestration', () => {
     expect(failedOut.report.issues[0].verifyStatus).toBe('error');
     expect(failedOut.report.issues[0].description).toBe('保留原问题');
   });
+
+  it('coerces attribution/factVerified=false to reject and escalates low-confidence medium items with stage1Hints', async () => {
+    const provId = addProvider();
+    const repoId = addRepo('r-coerce', 'auto');
+    saveVerifierConfig(db, {
+      providerId: provId,
+      mode: 'auto',
+      minRejectConfidence: 0.75,
+      highRiskRejectConfidence: 0.85,
+    });
+
+    const ws = join(dir, 'ws-coerce');
+    mkdirSync(ws, { recursive: true });
+    writeFileSync(join(ws, 'a.ts'), 'export function a() {}');
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({
+        ok: true,
+        json: async () => ({
+          choices: [
+            {
+              message: {
+                content: JSON.stringify([
+                  // Coerced reject from downgrade (factVerified=false, confidence 0.9 >= 0.75)
+                  { index: 0, attribution: true, factVerified: false, verdict: 'downgrade', severity: 'low', confidence: 0.9, reason: '初审描述与源码矛盾' },
+                  // Coerced reject from keep (attribution=false, confidence 0.65 < 0.75 -> kept + escalated)
+                  { index: 1, attribution: false, factVerified: true, verdict: 'keep', confidence: 0.65, reason: '疑为历史代码' },
+                  // Low-confidence medium keep -> escalated with stage1Hints
+                  { index: 2, attribution: true, factVerified: true, verdict: 'keep', confidence: 0.7, reason: '需确认边界条件' },
+                  // High-confidence medium keep -> NOT escalated
+                  { index: 3, attribution: true, factVerified: true, verdict: 'keep', confidence: 0.92, reason: '确认真实缺陷' },
+                ]),
+              },
+            },
+          ],
+          usage: { prompt_tokens: 100, completion_tokens: 50 },
+        }),
+      })
+    );
+
+    const agentSpy = vi.spyOn(agentVerifier, 'runAgentVerification').mockImplementation(async (args) => {
+      expect(args.stage1Hints).toBeDefined();
+      expect(args.stage1Hints?.get(2)?.confidence).toBe(0.7);
+      return {
+        verdicts: new Map([
+          [1, { index: 1, attribution: false, factVerified: true, verdict: 'keep', confidence: 0.9, needDeepCheck: false, reason: '历史未改动代码' }],
+          [2, { index: 2, attribution: true, factVerified: true, verdict: 'keep', confidence: 0.88, needDeepCheck: false, reason: '跨文件确认真实越界' }],
+        ]),
+        inputTokens: 120,
+        outputTokens: 60,
+        toolCalls: 1,
+        turns: 1,
+      };
+    });
+
+    const out = await verifyReviewIssues({
+      db,
+      credentials,
+      task: { id: 13, repoId, node: 'abc123' },
+      auth: { type: 'git', url: 'file:///unused.git' },
+      workspacePath: ws,
+      report: {
+        summary: '发现 4 个缺陷',
+        issues: [
+          { file: 'a.ts', startLine: 1, severity: 'medium', category: 'bug', description: '幻觉缺陷' },
+          { file: 'a.ts', startLine: 2, severity: 'medium', category: 'bug', description: '历史缺陷' },
+          { file: 'a.ts', startLine: 3, severity: 'medium', category: 'bug', description: '边界缺陷' },
+          { file: 'a.ts', startLine: 4, severity: 'medium', category: 'bug', description: '明确缺陷' },
+        ],
+      },
+    });
+
+    expect(agentSpy).toHaveBeenCalledTimes(1);
+    const escalatedIndices = agentSpy.mock.calls[0][0].candidates.map((c) => c.index);
+    expect(escalatedIndices).toEqual([1, 2]);
+    expect(out.report.issues[0].verifyStatus).toBe('rejected');
+    expect(out.report.issues[1].verifyStatus).toBe('rejected'); // coerced from keep + attribution=false
+    expect(out.report.issues[2].verifyStatus).toBe('kept');
+    expect(out.report.issues[3].verifyStatus).toBe('kept');
+    expect(out.stats.rejectedCount).toBe(2);
+    expect(out.stats.keptCount).toBe(2);
+    expect(out.stats.deepCheckedCount).toBe(2);
+  });
 });
 
 describe('ReportService restore, Dashboard metrics & RBAC', () => {
